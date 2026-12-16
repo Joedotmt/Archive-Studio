@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Where the original goes after verification | Archive Studio manual</title>
+<link rel="stylesheet" href="manual.css">
+</head>
+<body>
+<main>
+<p><a href="index.html">Manual index</a></p>
+<h1>Where the original goes after verification</h1>
+<p>Once two distinct archive drives have verified copies and the queue has finished with the source, Archive Studio creates a folder called <strong>TO BE DELETED</strong> beside the original project and moves the whole project into it.</p>
+<p>For example, <code>D:&#92;Clients&#92;Film</code> becomes <code>D:&#92;Clients&#92;TO BE DELETED&#92;Film</code>. The files stay on the source drive. You decide when to delete them.</p>
+<h2>What happens during the move?</h2>
+<p>Archive Studio checks the archive records and compares the source file list, sizes and modification times with the saved project. A disconnected archive drive can count through its catalogue record. If another copy is queued for the same source, the move waits.</p>
+<p>An existing project folder at the destination is never overwritten. If the move fails, Queue Manager shows the reason on the verified copy. Resolve the cause and choose <strong>Retry moving original</strong> from the archived project's context menu.</p>
+<p>The catalogue saves the new source location and keeps the project hashes. Use <strong>Add another copy…</strong> while the project remains in its holding folder.</p>
+<nav aria-label="Related reading"><a href="how-archiving-works.html">Where the project and volume hashes are stored</a></nav>
+</main>
+</body>
+</html>
