@@ -156,6 +156,7 @@ class VolumeSnapshotRecord:
             volume = decode_record(
                 {column: stored_volume.get(column) for column in VOLUME_ROW_COLUMNS}
             )
+            volume["serial_number"] = volume["serial_number"] or ""
             volume["archive_rescan_required"] = int(bool(volume["archive_rescan_required"]))
             return cls(
                 volume_id=int(data["volume_id"]),

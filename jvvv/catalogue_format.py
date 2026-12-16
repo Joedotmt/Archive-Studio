@@ -41,7 +41,7 @@ CATALOGUE_APPLICATION_ID = 0x4A565643  # "JVVC"
 VOLUME_APPLICATION_ID = 0x4A56564C  # "JVVL"
 INDEX_APPLICATION_ID = 0x4A565649  # "JVVI"
 VOLUME_FILE_FORMAT = "jvvv-volume"
-VOLUME_FILE_FORMAT_VERSION = 4
+VOLUME_FILE_FORMAT_VERSION = 5
 
 SQLITE_HEADER = b"SQLite format 3\x00"
 
@@ -362,6 +362,7 @@ VOLUME_ROW_COLUMNS: tuple[str, ...] = (
     "identity_filesystem",
     "source_relative_path",
     "drive_id",
+    "serial_number",
     "status",
     "condition",
     "description",
@@ -517,6 +518,7 @@ VOLUME_ROW_TABLE_SQL = """
         identity_filesystem TEXT NOT NULL DEFAULT '',
         source_relative_path TEXT NOT NULL DEFAULT '',
         drive_id TEXT,
+        serial_number TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'Archive',
         condition TEXT NOT NULL DEFAULT 'Unknown',
         description TEXT NOT NULL DEFAULT '',
@@ -741,7 +743,7 @@ def read_volume_meta(connection: sqlite3.Connection, *, schema: str = "main") ->
         revision = int(meta.get("revision", "0"))
     except ValueError as exc:
         raise CatalogueLayoutError("The volume file has a corrupt metadata table.") from exc
-    if version not in (1, 2, 3, VOLUME_FILE_FORMAT_VERSION):
+    if version not in (1, 2, 3, 4, VOLUME_FILE_FORMAT_VERSION):
         raise CatalogueLayoutError(
             f"The volume file uses format version {version}; this build supports "
             f"versions 1 through {VOLUME_FILE_FORMAT_VERSION}."

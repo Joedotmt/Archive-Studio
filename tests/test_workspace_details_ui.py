@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QMenu, QPushButton, QTreeWid
 
 from jvvv.app import (
     BackupDisplay, BrowserItem, CatalogueItemRef, MainWindow, StandardTableModel, TableColumn,
-    SEARCH_VOLUME_STATUS_COLUMN, VolumeConnections, volume_location_key,
+    SEARCH_VOLUME_STATUS_COLUMN, VolumeConnections, VolumeDialog, volume_location_key,
 )
 from jvvv.database import create_catalogue
 from jvvv.list_ui import ListTableView, ListTableWidget, ListTreeWidget
@@ -43,7 +43,7 @@ def window(monkeypatch, tmp_path):
 def populated_volume(window, tmp_path):
     volume_id = window.db.create_volume(
         "Photo Archive", str(tmp_path / "Original Drive"),
-        {"drive_id": "AID-001", "connector": "USB-C", "condition": "Good"},
+        {"drive_id": "AID-001", "serial_number": "0012-AbC", "connector": "USB-C", "condition": "Good"},
         location={"identity_filesystem": "exFAT"},
     )
     populate(window.db, volume_id, "photo", 8, errors=0)
@@ -178,6 +178,8 @@ def test_volume_table_exposes_and_filters_volume_details(window, tmp_path):
     assert cell(0, "File system") == "exFAT"
     assert cell(0, "Volume Label") == "Photo disk"
     assert cell(0, "Volume Serial") == "ABC123"
+    assert cell(0, "Drive Serial Number") == "0012-AbC"
+    assert cell(1, "Drive Serial Number") == "-"
     assert cell(0, "Volume UUID") == volume["uuid"]
     assert cell(0, "Identity Token") == "volume-guid"
     assert cell(0, "Source Path") == volume["source_path"]
@@ -186,8 +188,24 @@ def test_volume_table_exposes_and_filters_volume_details(window, tmp_path):
     assert cell(1, "Capacity") == "-"
     window.volume_table.sortByColumn(columns["File system"], Qt.SortOrder.DescendingOrder)
     assert cell(0, "File system") == "Unknown"
-    window.volume_filter_edit.setText("exfat abc123")
+    window.volume_filter_edit.setText("exfat abc123 0012-abc")
     assert model.rowCount() == 1 and cell(0, "Drive ID") == "AID-001"
+
+
+def test_edit_drive_serial_number_offline(window, tmp_path, monkeypatch):
+    volume = populated_volume(window, tmp_path)
+    window.refresh_volumes()
+    assert window.select_volume(volume["id"])
+
+    def clear_serial(dialog):
+        assert dialog.serial_number_edit.text() == "0012-AbC"
+        dialog.serial_number_edit.clear()
+        return VolumeDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(VolumeDialog, "exec", clear_serial)
+    window.edit_volume()
+    assert window.db.get_volume(volume["id"])["serial_number"] == ""
+    assert window.detail_labels["serial_number"].text() == "-"
 
 
 def test_sorting_volumes_keeps_the_selected_volume_and_its_details(window, tmp_path):
@@ -288,6 +306,7 @@ def test_selected_volume_shows_saved_connector_storage_and_counts_while_offline(
     window.show_volume_details(volume)
     labels = window.detail_labels
     assert labels["drive_id"].text() == "AID-001"
+    assert labels["serial_number"].text() == "0012-AbC"
     assert labels["name"].text() == "Photo Archive"
     assert labels["connector"].text() == "USB-C"
     assert labels["filesystem"].text() == "exFAT"

@@ -790,6 +790,7 @@ def connection_status_column(
 class VolumeItem:
     id: int
     drive_id: str
+    serial_number: str
     name: str | None
     source_path: str
     register_status: str
@@ -840,6 +841,7 @@ def volume_item_from_record(
     return VolumeItem(
         id=volume["id"],
         drive_id=volume["drive_id"] or "",
+        serial_number=volume["serial_number"],
         name=volume["name"],
         source_path=volume["source_path"],
         register_status=volume_status_text(volume),
@@ -1041,6 +1043,7 @@ class VolumeTableModel(StandardTableModel):
                 TableColumn("File system", lambda item: item.filesystem),
                 TableColumn("Volume Label", lambda item: item.label or "-"),
                 TableColumn("Volume Serial", lambda item: item.serial or "-"),
+                TableColumn("Drive Serial Number", lambda item: item.serial_number or "-"),
                 TableColumn("Connected Path", lambda item: item.connected_path or "-"),
                 TableColumn("Scan Folder on Volume", lambda item: relative_path_for_display(item.source_relative_path)),
                 TableColumn("Volume UUID", lambda item: item.uuid),
@@ -1511,6 +1514,8 @@ class DriveIdDialog(_ValidatedDialog):
 
         self.drive_id_edit = QLineEdit(suggested_drive_id)
         self.drive_id_edit.selectAll()
+        self.serial_number_edit = QLineEdit()
+        self.serial_number_edit.setPlaceholderText("Optional serial number on the drive")
         self.validation_label = QLabel("")
         self.validation_label.setWordWrap(True)
         self.validation_label.setStyleSheet("color: #b91c1c;")
@@ -1525,6 +1530,7 @@ class DriveIdDialog(_ValidatedDialog):
         form = QFormLayout()
         form.addRow("Drive or folder", path_label)
         form.addRow("Drive ID", self.drive_id_edit)
+        form.addRow("Serial Number", self.serial_number_edit)
 
         self._custom_volume_label = volume_label
         self.volume_label_edit = QLineEdit(volume_label)
@@ -1560,6 +1566,9 @@ class DriveIdDialog(_ValidatedDialog):
 
     def value(self) -> str:
         return self.drive_id_edit.text().strip()
+
+    def serial_number_value(self) -> str:
+        return self.serial_number_edit.text().strip()
 
     def should_rename_volume_label(self) -> bool:
         return self.rename_volume_label_check.isChecked()
@@ -1625,6 +1634,8 @@ class VolumeDialog(_ValidatedDialog):
         }
 
         self.drive_id_edit = QLineEdit(volume["drive_id"] if volume is not None else suggested_drive_id)
+        self.serial_number_edit = QLineEdit(volume["serial_number"] if volume is not None else "")
+        self.serial_number_edit.setPlaceholderText("Optional serial number on the drive")
         self.name_edit = QLineEdit((volume["name"] or "") if volume is not None else "")
         self.path_edit = QLineEdit(volume["source_path"] if volume is not None else "")
         self.path_display_label = self._read_only_value_label(self.path_edit.text() or "-")
@@ -1692,6 +1703,7 @@ class VolumeDialog(_ValidatedDialog):
 
         identity_box, identity_form = self._dialog_section("Identity")
         identity_form.addRow("Drive ID", self.drive_id_edit)
+        identity_form.addRow("Serial Number", self.serial_number_edit)
         identity_form.addRow("Name", self.name_edit)
         if self.show_source_path:
             identity_form.addRow("Drive or folder", path_row)
@@ -1851,6 +1863,7 @@ class VolumeDialog(_ValidatedDialog):
     def values(self) -> tuple[str, str, dict[str, Any]]:
         register = {
             "drive_id": self.drive_id_edit.text().strip(),
+            "serial_number": self.serial_number_edit.text().strip(),
             "status": self.status_combo.currentText().strip(),
             "condition": self.condition_combo.currentText().strip(),
             "description": self.description_edit.toPlainText(),
@@ -4442,13 +4455,14 @@ class MainWindow(QMainWindow):
                     20: 100,
                     21: 145,
                     22: 120,
-                    23: 200,
-                    24: 165,
-                    25: 270,
-                    26: 155,
-                    27: 270,
-                    28: 155,
+                    23: 165,
+                    24: 200,
+                    25: 165,
+                    26: 270,
+                    27: 155,
+                    28: 270,
                     29: 155,
+                    30: 155,
                 },
                 stretch_column=2,
             ),
@@ -4578,11 +4592,12 @@ class MainWindow(QMainWindow):
             (3, 0, "Files", "files"),
             (3, 2, "Folders", "folders"),
             (3, 4, "Last Scan", "last_scan"),
+            (4, 4, "Serial Number", "serial_number"),
             (5, 4, "File system", "filesystem"),
         ]
         for row, column, label, key in summary_rows:
             self.detail_labels[key] = box.add_field(label, row, column, wrap=key in {"name", "register_status"})
-        self.detail_labels["path"] = box.add_field("Scan Path", 4, 0, span=5, wrap=True)
+        self.detail_labels["path"] = box.add_field("Scan Path", 4, 0, span=3, wrap=True)
         self.detail_labels["backup_coverage"] = box.add_field(
             "Backups", 5, 0, span=3, tooltip=BACKUP_COLUMN_HEADER_TOOLTIP,
         )
@@ -7221,6 +7236,7 @@ class MainWindow(QMainWindow):
         )
         values = {
             "drive_id": volume["drive_id"] or "-",
+            "serial_number": volume["serial_number"] or "-",
             "name": display_volume_name(volume["name"]),
             "path": current_source_path or volume["source_path"] or "-",
             "connection": "Connected" if connected else "Offline",
@@ -7260,8 +7276,8 @@ class MainWindow(QMainWindow):
             snapshot = capture_volume_snapshot(source_path) if source_path else None
             if snapshot is not None:
                 source_path = snapshot.source_path
-            drive_id = self.choose_new_volume_drive_id(source_path, snapshot)
-            if drive_id is None:
+            register = self.choose_new_volume_register(source_path, snapshot)
+            if register is None:
                 return
             refreshed_snapshot = capture_volume_snapshot(source_path) if source_path else None
             if snapshot is not None and snapshot.identity_kind == LTFS_IDENTITY and (
@@ -7277,7 +7293,7 @@ class MainWindow(QMainWindow):
             volume_id = self.db.create_volume(
                 "",
                 source_path,
-                {"drive_id": drive_id},
+                register,
                 location=snapshot.as_db_fields() if snapshot is not None else None,
             )
             self.current_volume_id = volume_id
@@ -7343,7 +7359,7 @@ class MainWindow(QMainWindow):
         ):
             raise OSError("This location on the LTFS cartridge is already registered in the catalogue.")
 
-    def choose_new_volume_drive_id(self, source_path: str, snapshot: VolumeSnapshot | None) -> str | None:
+    def choose_new_volume_register(self, source_path: str, snapshot: VolumeSnapshot | None) -> dict[str, str] | None:
         if self.db is None:
             return None
         volume_label = snapshot.identity_label if snapshot is not None else ""
@@ -7373,7 +7389,7 @@ class MainWindow(QMainWindow):
         if can_rename and target_volume_label != volume_label:
             check_archive_write_locations(None, Path(source_path))
             rename_volume_label(source_path, target_volume_label)
-        return drive_id
+        return {"drive_id": drive_id, "serial_number": dialog.serial_number_value()}
 
     def edit_volume(self) -> None:
         if self.db is None:

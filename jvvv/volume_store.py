@@ -409,7 +409,7 @@ def index_volume_row(index: sqlite3.Connection, volume_id: int) -> dict[str, Any
 
     row = index.execute(
         """
-        SELECT v.*, r.drive_id, r.status, r.condition, r.description,
+        SELECT v.*, r.drive_id, r.serial_number, r.status, r.condition, r.description,
                r.earliest_content_date, r.latest_content_date, r.connector,
                r.date_added, r.retired_date,
                r.created_at AS register_created_at, r.updated_at AS register_updated_at
@@ -436,6 +436,7 @@ def index_volume_row(index: sqlite3.Connection, volume_id: int) -> dict[str, Any
     if values["register_updated_at"] is None:
         values["register_updated_at"] = row["updated_at"]
     for column, default in (
+        ("serial_number", ""),
         ("status", "Archive"),
         ("condition", "Unknown"),
         ("description", ""),
@@ -480,6 +481,8 @@ def read_volume_row(
     if format_version is None:
         format_version = read_volume_meta(connection, schema=schema).format_version
     columns = VOLUME_ROW_COLUMNS
+    if format_version < 5:
+        columns = tuple(column for column in columns if column != "serial_number")
     if format_version < 4:
         columns = tuple(column for column in columns if column != "project_markers")
     if format_version < 3:
@@ -488,6 +491,7 @@ def read_volume_row(
     if row is None:
         raise CatalogueLayoutError("The volume file has no volume row.")
     values = dict(row)
+    values.setdefault("serial_number", "")
     values.setdefault("archive_rescan_required", 0)
     values.setdefault("project_markers", None)
     return values
@@ -1058,14 +1062,15 @@ def _insert_volume_rows(
     index.execute(
         """
         INSERT INTO volume_register (
-            volume_id, drive_id, status, condition, description,
+            volume_id, drive_id, serial_number, status, condition, description,
             earliest_content_date, latest_content_date, connector, date_added,
             retired_date, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             volume_id,
             row["drive_id"],
+            row["serial_number"],
             row["status"] or "Archive",
             row["condition"] or "Unknown",
             row["description"] or "",

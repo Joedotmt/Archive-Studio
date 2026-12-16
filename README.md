@@ -93,7 +93,11 @@ Use the Home button or **File → Close Catalogue** before opening or creating
 another catalogue. Catalogue actions and Catalogue Settings appear only in the workspace;
 App Settings, Help, and UI zoom remain available on both screens.
 
-The Selected Volume panel shows connector type, connection, catalogue status,
+When adding or editing a volume, you can enter the manufacturer's **Serial Number**
+printed on the drive. Filter the Volumes table by this number to find a drive
+even when it's offline. **Volume Serial** is the separate filesystem identifier.
+
+The Selected Volume panel shows the drive serial number, connector type, connection, catalogue status,
 condition, capacity, used/free space, indexed file/folder counts, last scan,
 scan path, and backup coverage. Use **Filter by backup result** to narrow the
 file list. The **Backups** button shows the details for the selection.

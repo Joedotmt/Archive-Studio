@@ -206,11 +206,17 @@ def test_add_ltfs_volume_queues_one_scan_alongside_failed_history(monkeypatch, t
         tape = str(tmp_path / "LTFS")
         snapshot = VolumeSnapshot(tape, tape, "", LTFS_IDENTITY, "cartridge-id")
         monkeypatch.setattr(window, "choose_new_volume_location", lambda: tape)
-        monkeypatch.setattr(window, "choose_new_volume_drive_id", lambda *_: "AID-042")
+        def confirm_drive(dialog):
+            dialog.drive_id_edit.setText("AID-042")
+            dialog.serial_number_edit.setText("  0012-AbC  ")
+            return QDialog.DialogCode.Accepted
+
+        monkeypatch.setattr(DriveIdDialog, "exec", confirm_drive)
         monkeypatch.setattr("jvvv.app.capture_volume_snapshot", {tape: snapshot}.get)
         window.new_volume_action.trigger()
         window.show_operations_queue()
         volume, = window.db.list_volumes()
+        assert volume["serial_number"] == "0012-AbC"
         pending, = window.operations_dialog.jobs_by_tab["Pending"]
         assert (pending.kind, pending.volume_uuid, pending.state) == ("scan", volume["uuid"], "queued")
         assert window.operations_dialog.jobs_by_tab["Failed"] == [queue.get(failed.id)]
@@ -279,6 +285,9 @@ def test_new_volume_drive_id_can_rename_the_actual_volume(monkeypatch):
         def value(self):
             return "AID-042"
 
+        def serial_number_value(self):
+            return "0012-AbC"
+
         def should_rename_volume_label(self):
             return True
 
@@ -306,9 +315,9 @@ def test_new_volume_drive_id_can_rename_the_actual_volume(monkeypatch):
         lambda source_path, label: renamed.append((source_path, label)),
     )
 
-    drive_id = MainWindow.choose_new_volume_drive_id(window, "E:\\", snapshot)
+    register = MainWindow.choose_new_volume_register(window, "E:\\", snapshot)
 
-    assert drive_id == "AID-042"
+    assert register == {"drive_id": "AID-042", "serial_number": "0012-AbC"}
     assert renamed == [("E:\\", "AID-042")]
 
 
@@ -324,6 +333,9 @@ def test_new_volume_drive_id_can_apply_an_edited_volume_label(monkeypatch):
 
         def value(self):
             return "AID-042"
+
+        def serial_number_value(self):
+            return ""
 
         def should_rename_volume_label(self):
             return False
@@ -352,9 +364,9 @@ def test_new_volume_drive_id_can_apply_an_edited_volume_label(monkeypatch):
         lambda source_path, label: renamed.append((source_path, label)),
     )
 
-    drive_id = MainWindow.choose_new_volume_drive_id(window, "E:\\", snapshot)
+    register = MainWindow.choose_new_volume_register(window, "E:\\", snapshot)
 
-    assert drive_id == "AID-042"
+    assert register == {"drive_id": "AID-042", "serial_number": ""}
     assert renamed == [("E:\\", "Custom Archive")]
 
 

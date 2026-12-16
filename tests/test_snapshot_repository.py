@@ -256,8 +256,27 @@ def test_pending_archive_rescan_survives_reopen_index_rebuild_and_snapshot(tmp_p
         restored.close()
 
 
-@pytest.mark.parametrize("index_version", [13, 14])
-def test_legacy_catalogue_and_snapshot_preserve_status_without_a_pending_transition(tmp_path, index_version):
+def test_drive_serial_number_survives_index_rebuild_and_snapshot(tmp_path):
+    catalogue, first, second = build_catalogue(tmp_path)
+    with closing(open_catalogue(catalogue)) as db:
+        db.upsert_volume_register(first, {"drive_id": "AID-001", "serial_number": "  0012-AbC  "})
+        index_path = db.index_path
+    index_path.unlink()
+    with closing(open_catalogue(catalogue)) as db:
+        assert db.get_volume(first)["serial_number"] == "0012-AbC"
+
+    repository = SnapshotRepository.create(tmp_path / "Archive.jvvvrepo")
+    snapshot = repository.create_snapshot(catalogue)
+    restored = repository.restore_snapshot(snapshot.manifest.snapshot_id, tmp_path / "Restored")
+    with closing(open_catalogue(restored.catalogue_path)) as db:
+        assert db.get_volume(first)["serial_number"] == "0012-AbC"
+        assert db.get_volume(second)["serial_number"] == ""
+
+
+@pytest.mark.parametrize("index_version, volume_version", [(13, 2), (14, 2), (15, 3), (16, 4)])
+def test_legacy_catalogue_and_snapshot_preserve_status_without_a_pending_transition(
+    tmp_path, index_version, volume_version,
+):
     catalogue, first, second = build_catalogue(tmp_path, files_a=2, files_b=1)
     db = open_catalogue(catalogue)
     try:
@@ -268,19 +287,26 @@ def test_legacy_catalogue_and_snapshot_preserve_status_without_a_pending_transit
         db.close()
 
     with closing(sqlite3.connect(index_path)) as conn, conn:
-        conn.execute("ALTER TABLE volumes DROP COLUMN archive_rescan_required")
-        conn.execute("ALTER TABLE volumes DROP COLUMN project_markers")
+        conn.execute("ALTER TABLE volume_register DROP COLUMN serial_number")
+        if index_version < 15:
+            conn.execute("ALTER TABLE volumes DROP COLUMN archive_rescan_required")
+        if index_version < 16:
+            conn.execute("ALTER TABLE volumes DROP COLUMN project_markers")
         conn.execute(f"PRAGMA user_version = {index_version}")
     for path in volume_paths:
         with closing(sqlite3.connect(path)) as conn, conn:
-            conn.execute("ALTER TABLE volume DROP COLUMN archive_rescan_required")
-            conn.execute("ALTER TABLE volume DROP COLUMN project_markers")
-            conn.execute("UPDATE volume_meta SET value = '2' WHERE key = 'format_version'")
-            conn.execute("PRAGMA user_version = 2")
+            conn.execute("ALTER TABLE volume DROP COLUMN serial_number")
+            if volume_version < 3:
+                conn.execute("ALTER TABLE volume DROP COLUMN archive_rescan_required")
+            if volume_version < 4:
+                conn.execute("ALTER TABLE volume DROP COLUMN project_markers")
+            conn.execute("UPDATE volume_meta SET value = ? WHERE key = 'format_version'", (str(volume_version),))
+            conn.execute(f"PRAGMA user_version = {volume_version}")
 
     db = open_catalogue(catalogue)
     try:
         assert db.get_volume(first)["register_status"] == "In Use"
+        assert db.get_volume(first)["serial_number"] == ""
         assert not db.get_volume(first)["archive_rescan_required"]
         assert not db.get_volume(second)["archive_rescan_required"]
     finally:
@@ -292,11 +318,13 @@ def test_legacy_catalogue_and_snapshot_preserve_status_without_a_pending_transit
     legacy = snapshot.manifest.to_json()
     for record in legacy["volumes"]:
         record["volume"].pop("archive_rescan_required")
+        record["volume"].pop("serial_number")
     manifest_path.write_text(json.dumps(legacy), encoding="utf-8")
     restored_catalogue = repository.restore_snapshot(snapshot.manifest.snapshot_id, tmp_path / "Restored")
     restored = open_catalogue(restored_catalogue.catalogue_path)
     try:
         assert restored.get_volume(first)["register_status"] == "In Use"
+        assert restored.get_volume(first)["serial_number"] == ""
         assert not restored.get_volume(first)["archive_rescan_required"]
         restored.upsert_volume_register(first, {"drive_id": "AID-001", "status": "Archive"})
         assert restored.get_volume(first)["archive_rescan_required"]

@@ -59,8 +59,8 @@ from .volume_store import ImportResult, VolumeStoreError
 
 ISO_FORMAT = "%Y-%m-%dT%H:%M:%S.%f%z"
 # Schema of index.sqlite (the working database).
-SCHEMA_VERSION = 16
-_UPGRADABLE_INDEX_SCHEMA_VERSIONS = (13, 14, 15)
+SCHEMA_VERSION = 17
+_UPGRADABLE_INDEX_SCHEMA_VERSIONS = (13, 14, 15, 16)
 # Scan statuses whose catalogue changes were applied.  ``completed_with_warnings``
 # means indexing succeeded but some offline previews were not created (spec §16).
 COMPLETED_SCAN_STATUSES = frozenset({"completed", "completed_with_warnings"})
@@ -126,6 +126,7 @@ REQUIRED_COLUMNS = {
     "volume_register": {
         "volume_id",
         "drive_id",
+        "serial_number",
         "status",
         "condition",
         "description",
@@ -296,6 +297,7 @@ VOLUME_REGISTER_TABLE_SQL = """
     CREATE TABLE volume_register (
         volume_id INTEGER PRIMARY KEY REFERENCES volumes(id) ON DELETE CASCADE,
         drive_id TEXT UNIQUE COLLATE NOCASE,
+        serial_number TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'Archive',
         condition TEXT NOT NULL DEFAULT 'Unknown',
         description TEXT NOT NULL DEFAULT '',
@@ -1079,7 +1081,9 @@ class Database:
             self._operation = "upgrading the catalogue index"
             if version < 15:
                 conn.execute(f"ALTER TABLE volumes ADD COLUMN {_ARCHIVE_RESCAN_COLUMN_SQL}")
-            conn.execute("ALTER TABLE volumes ADD COLUMN project_markers TEXT")
+            if version < 16:
+                conn.execute("ALTER TABLE volumes ADD COLUMN project_markers TEXT")
+            conn.execute("ALTER TABLE volume_register ADD COLUMN serial_number TEXT NOT NULL DEFAULT ''")
             self.validate_schema()
             if version == 13:
                 columns = ", ".join(sorted(REQUIRED_COLUMNS["volume_register"]))
@@ -1815,6 +1819,7 @@ class Database:
             SELECT
                 v.*,
                 r.drive_id,
+                r.serial_number,
                 r.status AS register_status,
                 r.condition,
                 r.description,
@@ -1859,6 +1864,7 @@ class Database:
         if not is_valid_drive_id(drive_id):
             raise ValueError("Drive ID is required.")
         data["drive_id"] = drive_id
+        data["serial_number"] = str(data.get("serial_number") or "").strip()
 
         status = str(data.get("status") or "").strip()
         if status not in ARCHIVE_STATUSES:
@@ -1908,13 +1914,14 @@ class Database:
         conn.execute(
             """
             INSERT INTO volume_register (
-                volume_id, drive_id, status, condition, description,
+                volume_id, drive_id, serial_number, status, condition, description,
                 earliest_content_date, latest_content_date, connector, date_added,
                 retired_date, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(volume_id) DO UPDATE SET
                 drive_id = excluded.drive_id,
+                serial_number = excluded.serial_number,
                 status = excluded.status,
                 condition = excluded.condition,
                 description = excluded.description,
@@ -1928,6 +1935,7 @@ class Database:
             (
                 volume_id,
                 data["drive_id"],
+                data["serial_number"],
                 data["status"],
                 data["condition"],
                 data["description"],
