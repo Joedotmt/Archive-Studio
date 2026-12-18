@@ -319,6 +319,19 @@ and the number of media records reused.
 If a file keeps changing or disappears while it is being hashed, it is skipped
 and reported as an incomplete scan area instead of saving a known-stale snapshot.
 
+On Windows, Archive Studio automatically plans reads for mounted IBM LTFS tapes.
+During **Planning LTFS read order**, it looks up each nonempty file's partition
+and starting block across all selected folders. It then hashes files in ascending
+block order within each partition. Files without a position follow in normal
+folder order. If no positions are available, the entire scan uses folder order.
+The catalogue's folder structure and browsing order stay the same.
+
+This can reduce tape seeks when files were written in a different order from their
+names. Fragmented files and additional media reads can still require repositioning.
+Even with previews off, tape scans can capture media during hashing for inspection
+in RAM or on a separate temporary disk. If capture is unavailable, the scanner
+can reopen the original file for inspection.
+
 Media details are descriptive and are never used as file identity. Image sizes
 (including HEIC/HEIF and camera RAW files, after EXIF orientation) and WAV
 details require no additional software. PyAV can read video details from a captured

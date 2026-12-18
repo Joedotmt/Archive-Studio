@@ -4,9 +4,11 @@ import os
 import pickle
 import tempfile
 import shutil
+import sqlite3
 import stat
 import time
 from collections import deque
+from contextlib import closing, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
@@ -37,7 +39,7 @@ from .preview_service import (
     status_record_for,
 )
 from .utils import capture_volume_snapshot, resolve_volume_source_path, snapshot_matches_volume, volume_identity_known
-from .windows_ltfs import LTFS_IDENTITY
+from .windows_ltfs import LTFS_IDENTITY, file_position
 
 
 ProgressCallback = Callable[[int, int, str], None]
@@ -207,6 +209,42 @@ class FileChangedDuringHashError(OSError):
     pass
 
 
+class _TapeReadPlan:
+    """Order a whole tree by LTFS position, keeping only paths and keys on temporary storage."""
+
+    def __init__(self) -> None:
+        # An empty SQLite filename creates a private, automatically deleted database.
+        self.db = sqlite3.connect("")
+        self.db.execute("CREATE TABLE plan (partition TEXT, block INTEGER, folder INTEGER, path TEXT)")
+        # Index during discovery to avoid a long, uncancellable sort at the end.
+        self.db.execute("CREATE INDEX positions ON plan(partition, block)")
+        self.located = self.unlocated = 0
+
+    def add(self, path: Path, size: int, folder_id: int, relative_path: str) -> None:
+        position = file_position(path) if size else None
+        if position is not None:
+            self.located += 1
+        elif size:
+            self.unlocated += 1
+        partition, block = position or (None, None)
+        self.db.execute("INSERT INTO plan VALUES (?, ?, ?, ?)", (partition, block, folder_id, relative_path))
+
+    def __iter__(self) -> Iterator[tuple[int, str]]:
+        # Ties, empty files and unknown positions retain discovery order.
+        yield from self.db.execute("SELECT folder, path FROM plan ORDER BY partition NULLS LAST, block, rowid")
+
+    def description(self) -> str:
+        if not self.located:
+            return "LTFS positions unavailable · using folder order" if self.unlocated else "No tape data to read"
+        label = f"Reading in LTFS block order · {self.located:,} files"
+        if self.unlocated:
+            label += f" · {self.unlocated:,} without positions"
+        return label
+
+    def close(self) -> None:
+        self.db.close()
+
+
 def normalize_relative_path(path: Path) -> str:
     text = path.as_posix()
     return "" if text == "." else text
@@ -364,7 +402,7 @@ class VolumeScanner:
         catalogue_committed = False
 
         try:
-            if self.preview_service is not None:
+            if self.preview_service is not None or tape_source:
                 self._preview_preparation = ScanPreviewPreparation.open(root, self.preview_service, self._cancelled, tape_source)
             preparation = self._preview_preparation
             def on_walk_error(exc: OSError) -> None:
@@ -377,27 +415,14 @@ class VolumeScanner:
                     relative = str(error_path)
                 self.db.add_scan_error(scan_id, volume_id, relative, str(exc))
 
-            with self.db.transaction():
-                self.db.prepare_scan_comparison(volume_id)
-                self.db.update_volume_storage(volume_id, capacity, used, free)
-                root_modified = self._modified_at(root)
-                root_id = self.db.ensure_folder(
-                    volume_id=volume_id,
-                    parent_id=None,
-                    name=root.name or str(root),
-                    relative_path="",
-                    scanned_at=scanned_at,
-                    modified_at=root_modified,
-                )
-                folder_ids[""] = root_id
-                folders_seen = 1
-                self._emit_progress(files_seen, folders_seen, str(root))
+            def files_to_scan(plan: _TapeReadPlan | None) -> Iterator[tuple[int, Path, str, os.stat_result, sqlite3.Row | None]]:
+                nonlocal folders_seen, errors_count
+                if plan is not None:
+                    self._emit_progress(files_seen, folders_seen, "Planning LTFS read order", force=True)
 
                 for current_root, dir_names, file_names in self._walk_entries(root, on_walk_error):
                     if self._cancelled():
-                        status = "cancelled"
-                        message = "Scan cancelled."
-                        break
+                        raise ScanCancelled("Scan cancelled.")
 
                     current_path = Path(current_root)
                     rel_current = normalize_relative_path(current_path.relative_to(root))
@@ -410,9 +435,7 @@ class VolumeScanner:
                     for entry in sorted(dir_names, key=lambda item: item.name.casefold()):
                         directory = entry.name
                         if self._cancelled():
-                            status = "cancelled"
-                            message = "Scan cancelled."
-                            break
+                            raise ScanCancelled("Scan cancelled.")
                         if current_path == root and ARCHIVE_STAGE_NAME.fullmatch(directory):
                             continue
                         if (self.require_complete and os.name == "nt" and snapshot
@@ -453,19 +476,14 @@ class VolumeScanner:
 
                     dir_names[:] = accessible_dirs
 
-                    if status == "cancelled":
-                        break
-
-                    previous_media = self.db.folder_media_metadata(parent_folder_id) if any(
+                    previous_media = self.db.folder_media_metadata(parent_folder_id) if plan is None and any(
                         media_kind_for_extension(os.path.splitext(entry.name)[1]) is not None
                         for entry in file_names
                     ) else {}
                     for entry in sorted(file_names, key=lambda item: item.name.casefold()):
                         file_name = entry.name
                         if self._cancelled():
-                            status = "cancelled"
-                            message = "Scan cancelled."
-                            break
+                            raise ScanCancelled("Scan cancelled.")
                         if current_path == root and file_name.casefold() == MARKER_NAME:
                             continue
                         full_path = current_path / file_name
@@ -481,9 +499,60 @@ class VolumeScanner:
                         if self._is_link_or_reparse_point(stat_result) or not stat.S_ISREG(stat_result.st_mode):
                             continue
 
+                        if plan is None:
+                            yield parent_folder_id, full_path, rel_path, stat_result, previous_media.get(rel_path)
+                            continue
+
+                        plan.add(full_path, stat_result.st_size, parent_folder_id, rel_path)
+                        self._emit_progress(
+                            files_seen, folders_seen,
+                            f"Planning LTFS read order · {plan.located + plan.unlocated:,} files checked",
+                        )
+
+                    if plan is None:
+                        self._emit_progress(files_seen, folders_seen, rel_current)
+
+                if plan is None:
+                    return
+                self._emit_progress(files_seen, folders_seen, plan.description(), force=True)
+                for folder_id, rel_path in plan:
+                    if self._cancelled():
+                        raise ScanCancelled("Scan cancelled.")
+                    full_path = root / rel_path
+                    try:
+                        info = full_path.lstat()
+                    except OSError as exc:
+                        on_walk_error(exc)
+                        continue
+                    if self._is_link_or_reparse_point(info) or not stat.S_ISREG(info.st_mode):
+                        on_walk_error(OSError(None, "File stopped being a regular file", str(full_path)))
+                        continue
+                    previous = None
+                    if media_kind_for_extension(full_path.suffix) is not None:
+                        previous = self.db.scan_file_media_metadata(volume_id, rel_path)
+                    yield folder_id, full_path, rel_path, info, previous
+
+            with self.db.transaction():
+                self.db.prepare_scan_comparison(volume_id)
+                self.db.update_volume_storage(volume_id, capacity, used, free)
+                root_modified = self._modified_at(root)
+                root_id = self.db.ensure_folder(
+                    volume_id=volume_id,
+                    parent_id=None,
+                    name=root.name or str(root),
+                    relative_path="",
+                    scanned_at=scanned_at,
+                    modified_at=root_modified,
+                )
+                folder_ids[""] = root_id
+                folders_seen = 1
+                self._emit_progress(files_seen, folders_seen, str(root))
+
+                with closing(_TapeReadPlan()) if tape_source else nullcontext() as plan:
+                    for parent_folder_id, full_path, rel_path, stat_result, previous in files_to_scan(plan):
+                        file_name = full_path.name
                         extension = full_path.suffix[1:].lower() if full_path.suffix else ""
                         media_kind = media_kind_for_extension(extension)
-                        previous = previous_media.get(rel_path)
                         if preparation is not None:
                             preparation.begin(media_kind, full_path.suffix, stat_result, previous)
                         content_hash: bytes | None = None
@@ -605,11 +674,6 @@ class VolumeScanner:
                         files_seen += 1
                         if files_seen % self.batch_size == 0:
                             self._emit_progress(files_seen, folders_seen, rel_path)
-
-                    self._emit_progress(files_seen, folders_seen, rel_current)
-
-                if status == "cancelled":
-                    raise ScanCancelled(message or "Scan cancelled.")
 
                 if status == "completed":
                     changes = ScanChanges.from_dict(

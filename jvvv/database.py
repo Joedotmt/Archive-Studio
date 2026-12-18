@@ -2516,6 +2516,18 @@ class Database:
             )
         }
 
+    def scan_file_media_metadata(self, volume_id: int, relative_path: str) -> sqlite3.Row | None:
+        """Look up one previous record when tape order interleaves folders."""
+        return self.connection.execute(
+            """
+            SELECT f.content_hash, f.content_hash_algorithm, f.size_bytes, f.modified_at, m.*
+            FROM files f
+            JOIN file_media_metadata m ON m.file_id = f.id
+            WHERE f.volume_id = ? AND f.relative_path = ? AND f.missing = 0
+            """,
+            (volume_id, relative_path),
+        ).fetchone()
+
     def get_file_media_metadata(self, file_id: int) -> sqlite3.Row | None:
         return self.connection.execute(
             "SELECT * FROM file_media_metadata WHERE file_id = ?",

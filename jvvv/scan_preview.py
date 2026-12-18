@@ -1,4 +1,4 @@
-"""Prepare offline previews privately from the disk scan's hash read."""
+"""Capture media during hashing for metadata inspection and offline previews."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -16,15 +16,15 @@ from .preview_cache import PreviewError
 from .utils import physical_disk_key
 
 
-def separate_disks(source, scratch, store, tape_source=False):
+def separate_disks(source, locations, tape_source=False):
     if os.name == "nt" or tape_source:
-        other = [physical_disk_key(path) for path in (scratch, store)]
+        other = [physical_disk_key(path) for path in locations]
         if tape_source:
             # LTFS has no disk number. A positively identified disk is separate.
             return all(key is not None for key in other)
         disk = physical_disk_key(source)
         return disk is not None and all(key is not None and key != disk for key in other)
-    return all(source.stat().st_dev != path.stat().st_dev for path in (scratch, store))
+    return all(source.stat().st_dev != path.stat().st_dev for path in locations)
 
 
 class ScanPreviewPreparation:
@@ -33,21 +33,27 @@ class ScanPreviewPreparation:
     @classmethod
     def open(cls, source, service, cancelled, tape_source=False):
         scratch = Path(tempfile.gettempdir())
-        store = service.root
+        store = service.root if service is not None else None
+        locations = (scratch, store) if store is not None else (scratch,)
         try:
-            if not separate_disks(source, scratch, store, tape_source):
+            if not separate_disks(source, locations, tape_source):
                 return None
-            check_archive_write_locations(source, scratch, store)
+            check_archive_write_locations(source, *locations)
             with ExitStack() as resources:
                 inputs = resources.enter_context(tempfile.TemporaryDirectory(prefix="jvvv-scan-input-", dir=scratch))
-                outputs = resources.enter_context(tempfile.TemporaryDirectory(prefix=".jvvv-scan.tmp-", dir=store))
-                worker = resources.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="scan-preview"))
-                return cls(service, cancelled, Path(inputs), Path(outputs), worker, resources.pop_all())
+                outputs = worker = None
+                if store is not None:
+                    outputs = Path(resources.enter_context(
+                        tempfile.TemporaryDirectory(prefix=".jvvv-scan.tmp-", dir=store)
+                    ))
+                    worker = resources.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="scan-preview"))
+                return cls(service, cancelled, Path(inputs), outputs, worker, resources.pop_all(), tape_source)
         except OSError:
             return None
 
-    def __init__(self, service, cancelled, inputs, outputs, worker, resources):
+    def __init__(self, service, cancelled, inputs, outputs, worker, resources, tape_source):
         self.service = service
+        self.tape_source = tape_source
         self.cancelled = cancelled
         self.inputs = inputs
         self.outputs = outputs
@@ -59,15 +65,22 @@ class ScanPreviewPreparation:
 
     def begin(self, kind, suffix, info, previous):
         self.discard_input()
-        if kind not in {"image", "video"}:
+        preview = self.service is not None and kind in {"image", "video"}
+        if not preview and not (self.tape_source and kind in {"audio", "video", "image"}):
             return
         try:
+            # Avoid reopening a tape file to probe it, even with previews off.
+            # Likely cache hits still get the normal full hash validation.
             if (previous is not None and previous["content_hash"]
-                    and previous["content_hash_algorithm"] == self.service.cache.hash_algorithm
                     and previous["size_bytes"] == info.st_size
+                    and (not self.tape_source or previous["status"] == "complete")
                     and previous["modified_at"] == format_timestamp(info.st_mtime)):
-                if self.service.cache.preview_path(kind, previous["content_hash"]).is_file():
-                    return  # The normal post-hash validation also handles changed files.
+                if not preview:
+                    return
+                cache = self.service.cache
+                if (previous["content_hash_algorithm"] == cache.hash_algorithm
+                        and cache.preview_path(kind, previous["content_hash"]).is_file()):
+                    return
             if info.st_size > shutil.disk_usage(self.inputs).free // 2:
                 return
             self.current = MediaInput(self.inputs, suffix, info.st_size, share_video=kind == "video", check=self._check)
@@ -170,4 +183,5 @@ class ScanPreviewPreparation:
         try:
             self.resources.close()
         except OSError as exc:
-            self.service._log(f"Could not clean up temporary scan previews: {exc}")
+            if self.service is not None:
+                self.service._log(f"Could not clean up temporary scan previews: {exc}")
