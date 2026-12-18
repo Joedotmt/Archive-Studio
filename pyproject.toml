@@ -19,6 +19,7 @@ dependencies = [
   "numpy>=1.26",
   "blake3>=1.0",
   "xxhash>=3.5",
+  "velopack==1.2.161; sys_platform == 'win32' and platform_machine == 'AMD64'",
 ]
 
 [tool.setuptools.packages.find]

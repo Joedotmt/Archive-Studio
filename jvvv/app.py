@@ -2938,7 +2938,7 @@ class HelpDialog(QDialog):
         <hr>
         <p><b>About</b><br>{APP_NAME} by Joemt<br>
         {LICENSE_NOTICE}<br>
-        <a href="https://github.com/joedotmt/Joemt-Archive-View">Source code</a>
+        <a href="https://github.com/Joedotmt/Archive-Studio">Source code</a>
         &nbsp;·&nbsp; <a href="https://joe.mt">joe.mt</a></p>
         """
 
@@ -3933,6 +3933,7 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._connect_signals()
         self._set_catalogue_open(False)
+        self.updates = None
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
         self.save_all_table_header_states()
@@ -3948,6 +3949,9 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self.settings.sync()
+        if self.updates is not None and not self.updates.prepare_exit():
+            event.ignore()
+            return
         super().closeEvent(event)
 
     def _build_menu_bar(self) -> None:
@@ -9884,5 +9888,9 @@ def main() -> int:
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("JVVV")
     window = MainWindow()
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        from .updates import installed_updater
+
+        window.updates = installed_updater(window)
     window.show()
     return app.exec()

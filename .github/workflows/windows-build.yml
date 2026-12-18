@@ -5,7 +5,15 @@ on:
     branches:
       - main
       - master
+    tags:
+      - 'v*.*.*'
   pull_request:
+
+permissions:
+  contents: read
+
+env:
+  VPK_VERSION: '1.2.161'
 
 jobs:
   build-windows:
@@ -21,25 +29,71 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
 
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
           python -m pip install -e .
-          python -m pip install pyinstaller
+          python -m pip install pyinstaller==6.22.3
+          dotnet tool install --global vpk --version $env:VPK_VERSION
 
       - name: Run tests
-        run: pytest -q
+        run: pytest -q --basetemp "$env:GITHUB_WORKSPACE\build-tests-$env:GITHUB_RUN_ID"
+        env:
+          QT_QPA_PLATFORM: offscreen
 
-      - name: Build Windows executable
+      - name: Download previous stable package for delta generation
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          pyinstaller --noconfirm --onefile --windowed --name "Archive Studio" --collect-all PySide6 --collect-data jvvv jvvv_app.py
-          Copy-Item -LiteralPath LICENSE -Destination dist/
+          $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not list releases.' }
+          $previous = $releases | Where-Object { !$_.draft -and !$_.prerelease } | Select-Object -First 1
+          if ($previous.assets.name -contains 'releases.win.json') {
+            vpk download github --repoUrl "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" --outputDir dist/Releases --skip-updates
+          }
+
+      - name: Build Windows installer and update packages
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            ./scripts/build-windows.ps1 -Version $env:GITHUB_REF_NAME.Substring(1)
+          } else {
+            ./scripts/build-windows.ps1
+          }
+
+      - name: Verify the packaged Windows update
+        run: python scripts/check-windows-release.py
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: Archive-Studio-windows
-          path: |
-            dist/Archive Studio.exe
-            dist/LICENSE
+          path: dist/Releases/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: build-windows
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Archive-Studio-windows
+          path: Releases
+      - name: Publish stable GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dotnet tool install --global vpk --version $env:VPK_VERSION
+          if ($LASTEXITCODE -ne 0) { throw 'Velopack installation failed.' }
+          vpk upload github --repoUrl "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" --token $env:GH_TOKEN --tag $env:GITHUB_REF_NAME --publish --skip-updates

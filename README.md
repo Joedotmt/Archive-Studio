@@ -9,7 +9,8 @@ The MVP focuses on reliable scanning, offline browsing, volume statistics, and
 fast search. Optional offline previews (JPEG images and silent H.264 MP4 video
 proxies) can be generated while scanning into a preview directory you choose;
 they are opened with your operating system's default applications, never inside
-Archive Studio. There is no server or cloud component.
+Archive Studio. Catalogues stay local. The installed Windows app contacts
+GitHub Releases to check for software updates.
 
 ## Features
 
@@ -61,7 +62,26 @@ Archive Studio. There is no server or cloud component.
   Multi-camera files use the first video track for their preview.
   Every preview that could not be created is reported at the end of the scan.
 
-## Installation
+## Windows installation and updates
+
+Download `Joedotmt.ArchiveStudio-win-Setup.exe` from the
+[latest stable release](https://github.com/Joedotmt/Archive-Studio/releases/latest)
+and run it once. The Windows x64 installer creates per-user shortcuts. If
+you used an older standalone executable, launch Archive Studio from the new
+shortcut and open your existing catalogue. Keep your catalogues and preview
+folders outside the application installation.
+
+The installed app checks GitHub on startup and every 24 hours while running.
+New versions download in the background. Use **Window → Check for Updates**
+to check manually. A failed automatic check is silent and you can work offline.
+
+When a download is ready, use the update button in the status bar or the
+**Window** menu. Finish or pause active jobs and close any other copies of
+Archive Studio first. Choose **Update and Restart** to install, or **Later**
+to keep working. Cancelling the usual catalogue or snapshot close prompt
+also cancels the restart. A normal exit leaves the current version installed.
+
+## Running from source
 
 ```bash
 python3 -m venv .venv
@@ -104,7 +124,8 @@ file list. The **Backups** button shows the details for the selection.
 
 The top bar has three menus: **File** for catalogue and volume actions, **View**
 for zoom, and **Window** for settings, managers, information, and Help. On Home,
-Window contains only **App Settings** and **Help**. With a catalogue open, it also
+Window contains **App Settings**, **Help** and, in installed Windows copies,
+the update command. With a catalogue open, it also
 offers **Catalogue Settings**, **Queue Manager**, **Snapshot Manager**, **Backups**,
 **Preview Manager**, and **Catalogue Information**. File keeps catalogue
 opening and creation actions on Home. In the workspace, File offers **Add Volume…**,
@@ -527,28 +548,40 @@ and the Settings UI).
 Tests that need a real FFmpeg are skipped unless `ffmpeg` is on `PATH` or the
 `JVVV_TEST_FFMPEG` environment variable points at an executable.
 
-## Packaging With PyInstaller
+## Building and releasing on Windows
 
-Install PyInstaller in your virtual environment:
+Use Windows x64, Python 3.12 and the .NET 8 SDK. From the repository root
+with the virtual environment activated, run the following in PowerShell.
 
-```bash
-pip install pyinstaller
+```powershell
+python -m pip install -r requirements.txt
+python -m pip install pyinstaller==6.22.3
+dotnet tool install --global vpk --version 1.2.161
+./scripts/build-windows.ps1 -Version 0.1.0
 ```
 
-Build a one-folder application:
+The script packages PyInstaller's folder build with Velopack. The installer
+and update feed go in `dist/Releases/`. Use an empty output directory for
+a fresh build of the same version. The script accepts `-OutputDir` and
+`-Vpk` for alternative locations. Keep the Velopack CLI and Python versions
+in sync. Source runs and unpackaged builds do not check for updates.
 
-```bash
-pyinstaller --name "Archive Studio" --windowed --collect-all PySide6 --collect-data jvvv jvvv_app.py
+Branch and pull request builds only upload a GitHub Actions artifact.
+To publish a stable release, push a new tag in `vMAJOR.MINOR.PATCH` format.
+For example, to publish version 0.2.0 from the current commit, run
+
+```powershell
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
-For a single executable:
-
-```bash
-pyinstaller --name "Archive Studio" --onefile --windowed --collect-all PySide6 --collect-data jvvv jvvv_app.py
-```
-
-The generated application will be in `dist/`. Catalogue records are saved in
-the `.jvvv` folders users create or open.
+The tag supplies the installed version. GitHub Actions runs tests, downloads
+the previous stable Velopack package when available for delta generation,
+and publishes the installer, packages and feed together. Keep the package ID
+and update repository stable across releases. Protect release tags and write
+access to the repository. The build currently uses no Windows code-signing
+certificate, so SmartScreen may warn users. Package checksums verify download
+integrity and rely on the GitHub release feed being trustworthy.
 
 ## License
 
