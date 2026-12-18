@@ -1,6 +1,16 @@
 name: Windows Build
 
 on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number (for example 0.2.0)'
+        required: true
+        type: string
+      publish:
+        description: 'Publish release'
+        type: boolean
+        default: false
   push:
     branches:
       - main
@@ -18,8 +28,26 @@ env:
 jobs:
   build-windows:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.number }}
 
     steps:
+      - name: Validate release version
+        id: version
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          $version = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            $env:REQUESTED_VERSION.Trim()
+          } else {
+            $env:GITHUB_REF_NAME.Substring(1)
+          }
+          if ($version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') {
+            throw 'Enter a version such as 0.2.0 without a leading v.'
+          }
+          "number=$version" >> $env:GITHUB_OUTPUT
+
       - name: Check out repository
         uses: actions/checkout@v4
 
@@ -47,7 +75,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
 
       - name: Download previous stable package for delta generation
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.version.outputs.number != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -59,9 +87,11 @@ jobs:
           }
 
       - name: Build Windows installer and update packages
+        env:
+          BUILD_VERSION: ${{ steps.version.outputs.number }}
         run: |
-          if ($env:GITHUB_REF_TYPE -eq 'tag') {
-            ./scripts/build-windows.ps1 -Version $env:GITHUB_REF_NAME.Substring(1)
+          if ($env:BUILD_VERSION) {
+            ./scripts/build-windows.ps1 -Version $env:BUILD_VERSION
           } else {
             ./scripts/build-windows.ps1
           }
@@ -77,7 +107,9 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.publish) ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
     needs: build-windows
     runs-on: windows-latest
     permissions:
@@ -93,7 +125,8 @@ jobs:
       - name: Publish stable GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: v${{ needs.build-windows.outputs.version }}
         run: |
           dotnet tool install --global vpk --version $env:VPK_VERSION
           if ($LASTEXITCODE -ne 0) { throw 'Velopack installation failed.' }
-          vpk upload github --repoUrl "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" --token $env:GH_TOKEN --tag $env:GITHUB_REF_NAME --publish --skip-updates
+          vpk upload github --repoUrl "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" --token $env:GH_TOKEN --tag $env:RELEASE_TAG --targetCommitish $env:GITHUB_SHA --publish --skip-updates

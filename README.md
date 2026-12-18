@@ -550,6 +550,20 @@ Tests that need a real FFmpeg are skipped unless `ffmpeg` is on `PATH` or the
 
 ## Building and releasing on Windows
 
+### Release from GitHub
+
+1. Push your changes to `main` and open [Actions → Windows Build](https://github.com/Joedotmt/Archive-Studio/actions/workflows/windows-build.yml).
+2. Click **Run workflow**, select `main`, and enter a new version number such as `0.2.0` without a leading `v`.
+3. Check **Publish release** to make the update public. Leave it unchecked for a test build.
+4. Click **Run workflow**. After the tests and package checks pass, download the **Archive-Studio-windows** artifact from the run page.
+
+Publishing creates the tag (for example `v0.2.0`) at the selected commit and
+uploads the installer and update files to [Releases](https://github.com/Joedotmt/Archive-Studio/releases).
+You can test a version first and run the workflow again with the same version
+and **Publish release** checked. Once published, use a higher version for the next update.
+
+### Build locally
+
 Use Windows x64, Python 3.12 and the .NET 8 SDK. From the repository root
 with the virtual environment activated, run the following in PowerShell.
 
@@ -566,8 +580,10 @@ a fresh build of the same version. The script accepts `-OutputDir` and
 `-Vpk` for alternative locations. Keep the Velopack CLI and Python versions
 in sync. Source runs and unpackaged builds do not check for updates.
 
-Branch and pull request builds only upload a GitHub Actions artifact.
-To publish a stable release, push a new tag in `vMAJOR.MINOR.PATCH` format.
+### Release using a Git tag
+
+Branch pushes and pull requests only upload a GitHub Actions artifact.
+You can also publish by pushing a new tag in `vMAJOR.MINOR.PATCH` format.
 For example, to publish version 0.2.0 from the current commit, run
 
 ```powershell
