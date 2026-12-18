@@ -18,7 +18,7 @@ class ProjectSession:
 
     def _open(self, source, scan, check):
         with ExitStack() as opening:
-            guard = opening.enter_context(ProjectGuard(source))
+            guard = opening.enter_context(ProjectGuard(source, acquiring_leases=True))
             def check_source():
                 check()
                 guard.check()

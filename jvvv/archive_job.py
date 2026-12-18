@@ -229,6 +229,8 @@ def _scan_tree(root, check, guard=None) -> list[ProjectEntry]:
                 entries.append(ProjectEntry(path.relative_to(root).as_posix(), info, directory))
                 if directory:
                     dirs.append(path)
+    if guard is not None:
+        guard.finish_acquiring_leases()
     return entries
 
 
@@ -428,7 +430,7 @@ class ArchiveJob:
                 raise OSError("Reconnect the selected destination drive.")
             self._progress("Protecting and listing source files…", 0, 0, force=True)
             if self.session is None:
-                self.guard = resources.enter_context(ProjectGuard(source))
+                self.guard = resources.enter_context(ProjectGuard(source, acquiring_leases=True))
                 entries = _scan_tree(source, self._check, self.guard)
             else:
                 self.guard, entries = self.session.prepare(source, _scan_tree, self._check_cancel)

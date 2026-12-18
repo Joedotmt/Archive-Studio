@@ -104,8 +104,9 @@ def hold_folder(path: Path):
 class ProjectGuard:
     """Hold Windows read leases and watch for changes to the source directory tree."""
 
-    def __init__(self, source: Path):
+    def __init__(self, source: Path, *, acquiring_leases=False):
         self.source = source
+        self.acquiring_leases = acquiring_leases
         self.stack = ExitStack()
         self.kernel = _kernel() if os.name == "nt" else None
         self.notification = None
@@ -115,16 +116,41 @@ class ProjectGuard:
             watch = self.kernel.FindFirstChangeNotificationW
             watch.argtypes = [wintypes.LPCWSTR, wintypes.BOOL, wintypes.DWORD]
             watch.restype = wintypes.HANDLE
-            # File names, directory names, attributes, size and last-write time.
-            self.notification = watch(_win_path(self.source), True, 0x1F)
-            if self.notification == ctypes.c_void_p(-1).value:
-                raise OSError(f"Windows could not monitor the source project: {self.source}")
             close = self.kernel.FindCloseChangeNotification
             close.argtypes = [wintypes.HANDLE]
-            self.stack.callback(close, self.notification)
             self.kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
             self.kernel.WaitForSingleObject.restype = wintypes.DWORD
+            # Opening a newly populated directory for its first lstat can
+            # deliver a delayed LAST_WRITE notification for its existing files.
+            # Watch names, attributes and sizes while collecting the baseline.
+            self.notification = self._watch(0x0F if self.acquiring_leases else 0x1F)
+            self.stack.callback(self._stop_watching)
         return self
+
+    def _watch(self, changes: int):
+        handle = self.kernel.FindFirstChangeNotificationW(_win_path(self.source), True, changes)
+        if handle == ctypes.c_void_p(-1).value:
+            raise OSError(f"Windows could not monitor the source project: {self.source}")
+        return handle
+
+    def _stop_watching(self):
+        self.kernel.FindCloseChangeNotification(self.notification)
+
+    def finish_acquiring_leases(self) -> None:
+        if self.kernel is None or not self.acquiring_leases:
+            return
+        # Start the full watch before retiring the first one so a tree
+        # change during the handover cannot be lost.
+        full = self._watch(0x1F)
+        try:
+            self.check()
+        except BaseException:
+            self.kernel.FindCloseChangeNotification(full)
+            raise
+        self._stop_watching()
+        self.notification = full
+        self.acquiring_leases = False
+        self.check()
 
     def hold(self, path: Path, *, directory: bool) -> None:
         if self.kernel is None:

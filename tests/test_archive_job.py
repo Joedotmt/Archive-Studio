@@ -715,13 +715,43 @@ def test_disconnected_destination_leaves_a_resumable_job(tmp_path, project, inde
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Exercises Windows read leases and directory notifications")
+def test_archive_watches_last_write_after_capturing_directory_timestamps(project):
+    source, _ = project
+    directory = source / "nested"
+    with archive_job.ProjectGuard(source, acquiring_leases=True) as guard:
+        # Model the directory timestamp update NTFS can deliver when a
+        # newly populated folder is first opened for its metadata.
+        before = directory.stat()
+        timestamp = before.st_mtime_ns + 2_000_000_000
+        os.utime(directory, ns=(before.st_atime_ns, timestamp))
+        entries = archive_job._scan_tree(source, guard.check, guard)
+        assert next(e.info.st_mtime_ns for e in entries if e.relative == "nested") == timestamp
+        guard.check()
+        os.utime(directory, ns=(before.st_atime_ns, before.st_mtime_ns))
+        with pytest.raises(OSError, match="source project changed"):
+            guard.check()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Exercises Windows directory notifications")
+def test_archive_rejects_source_additions_before_full_watch(project):
+    source, _ = project
+    with archive_job.ProjectGuard(source, acquiring_leases=True) as guard:
+        (source / "added.bin").touch()
+        with pytest.raises(OSError, match="source project changed"):
+            guard.finish_acquiring_leases()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Exercises Windows read leases and directory notifications")
 def test_source_lease_blocks_existing_file_edits_and_new_file_aborts(tmp_path, project, index_volume):
     source, destination = project
     db = create_catalogue(tmp_path / "Archive.jvvv")
     original = source / "nested/source.dat"
+    attempted = False
 
     def try_edit(label, *_):
+        nonlocal attempted
         if label.startswith("Copying"):
+            attempted = True
             with pytest.raises(PermissionError):
                 original.write_bytes(b"must not overwrite")
             with pytest.raises(PermissionError):
@@ -734,6 +764,7 @@ def test_source_lease_blocks_existing_file_edits_and_new_file_aborts(tmp_path, p
         volume_id = index_volume(db, destination)
         with pytest.raises(OSError, match="source project changed"):
             ArchiveJob(db, progress=try_edit).run(source, volume_id)
+        assert attempted
         assert not db.get_folder_by_path(volume_id, source.name)
         assert not (destination / source.name).exists()
         assert original.read_bytes().startswith(b"original")
