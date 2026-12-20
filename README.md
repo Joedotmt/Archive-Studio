@@ -1,16 +1,13 @@
 # Archive Studio
 
-Archive Studio is a small desktop catalogue application inspired by Virtual Volumes View.
+Archive Studio is a desktop catalogue application inspired by Virtual Volumes View.
 It scans removable drives or folders into user-managed `.jvvv` catalogue folders
 so their contents can be browsed and searched later, even while the original
-drive is disconnected.
+drive is disconnected. Main features are the automatic creation of 
+video and image previews, and seeing how much times a file is duplicated along the catalogue.
 
-The MVP focuses on reliable scanning, offline browsing, volume statistics, and
-fast search. Optional offline previews (JPEG images and silent H.264 MP4 video
-proxies) can be generated while scanning into a preview directory you choose;
-they are opened with your operating system's default applications, never inside
-Archive Studio. Catalogues stay local. The installed Windows app contacts
-GitHub Releases to check for software updates.
+### **AI was used to make a vast majority of the code**
+### **This software is currently deployed at StudioSeven, a video production company based in Malta**
 
 ## Features
 
@@ -526,78 +523,6 @@ because another Archive Studio window sharing the directory may still be writing
 Directory junctions or symbolic links inside the preview directory are never
 followed. If the preview directory is disconnected, the cache manager reports
 that instead of showing an empty store.
-
-## Tests
-
-```bash
-pytest
-```
-
-The automated tests cover database initialization and current-schema validation,
-the catalogue folder format (truth-first writes, revision tracking, index
-rebuild, crash recovery of interrupted deletions, external volume-file changes,
-canonical serialisation), the snapshot repository (deduplication, deltas,
-full catalogue restore, prune, verify, cancellation), volume operations, streaming hashes,
-media inspection, scan cancellation/change review and rollback, hash-first backup
-evidence, offline browsing,
-search, and the offline preview system (profile IDs, preview-root validation,
-image generation for standard formats, HEIC and synthetic DNG camera RAW files
-including embedded-preview extraction, demosaic fallback and orientation, video
-generation, atomic output, cancellation, failure reporting, scanner integration,
-and the Settings UI).
-Tests that need a real FFmpeg are skipped unless `ffmpeg` is on `PATH` or the
-`JVVV_TEST_FFMPEG` environment variable points at an executable.
-
-## Building and releasing on Windows
-
-### Release from GitHub
-
-1. Push your changes to `main` and open [Actions → Windows Build](https://github.com/Joedotmt/Archive-Studio/actions/workflows/windows-build.yml).
-2. Click **Run workflow**, select `main`, and enter a new version number such as `0.2.0` without a leading `v`.
-3. Check **Publish release** to make the update public. Leave it unchecked for a test build.
-4. Click **Run workflow**. After the tests and package checks pass, download the **Archive-Studio-windows** artifact from the run page.
-
-Publishing creates the tag (for example `v0.2.0`) at the selected commit and
-uploads the installer and update files to [Releases](https://github.com/Joedotmt/Archive-Studio/releases).
-You can test a version first and run the workflow again with the same version
-and **Publish release** checked. Once published, use a higher version for the next update.
-
-### Build locally
-
-Use Windows x64, Python 3.12 and the .NET 8 SDK. From the repository root
-with the virtual environment activated, run the following in PowerShell.
-
-```powershell
-python -m pip install -r requirements.txt
-python -m pip install pyinstaller==6.22.3
-dotnet tool install --global vpk --version 1.2.161
-./scripts/build-windows.ps1 -Version 0.1.0
-```
-
-The script packages PyInstaller's folder build with Velopack. The installer
-and update feed go in `dist/Releases/`. Use an empty output directory for
-a fresh build of the same version. The script accepts `-OutputDir` and
-`-Vpk` for alternative locations. Keep the Velopack CLI and Python versions
-in sync. Source runs and unpackaged builds do not check for updates.
-
-### Release using a Git tag
-
-Branch pushes and pull requests only upload a GitHub Actions artifact.
-You can also publish by pushing a new tag in `vMAJOR.MINOR.PATCH` format.
-For example, to publish version 0.2.0 from the current commit, run
-
-```powershell
-git tag v0.2.0
-git push origin v0.2.0
-```
-
-The tag supplies the installed version. GitHub Actions runs tests, downloads
-the previous stable Velopack package when available for delta generation,
-and publishes the installer, packages and feed together. Keep the package ID
-and update repository stable across releases. Protect release tags and write
-access to the repository. The build currently uses no Windows code-signing
-certificate, so SmartScreen may warn users. Package checksums verify download
-integrity and rely on the GitHub release feed being trustworthy.
 
 ## License
 
