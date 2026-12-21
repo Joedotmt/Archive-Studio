@@ -8,6 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import QPoint, QSettings, QSize, Qt
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QMenu, QPushButton, QTreeWidgetItem
 
@@ -233,6 +234,37 @@ def test_sorting_volumes_keeps_the_selected_volume_and_its_details(window, tmp_p
     assert window.selected_volume_id() is None
     assert window.current_volume_id is None
     assert window.detail_labels["name"].text() == "-"
+
+
+@pytest.mark.parametrize("modifier", [Qt.KeyboardModifier.ShiftModifier, Qt.KeyboardModifier.AltModifier])
+def test_modified_wheel_scrolls_wide_lists_horizontally(modifier):
+    app = QApplication.instance() or QApplication([])
+    view = ListTableWidget(["Name", "Location"])
+    view.setRowCount(40)
+    view.setColumnWidth(0, 900)
+    view.resize(300, 200)
+    view.show()
+    app.processEvents()
+    horizontal = view.horizontalScrollBar()
+    vertical = view.verticalScrollBar()
+
+    def wheel(delta, keys):
+        pos = view.viewport().rect().center()
+        event = QWheelEvent(pos, view.viewport().mapToGlobal(pos), QPoint(), QPoint(0, delta),
+                            Qt.MouseButton.NoButton, keys, Qt.ScrollPhase.NoScrollPhase, False)
+        app.sendEvent(view.viewport(), event)
+
+    try:
+        wheel(-120, modifier)
+        assert horizontal.value() > 0
+        assert vertical.value() == 0
+        wheel(120, modifier)
+        assert horizontal.value() == vertical.value() == 0
+        wheel(-120, Qt.KeyboardModifier.NoModifier)
+        assert horizontal.value() == 0
+        assert vertical.value() > 0
+    finally:
+        view.close()
 
 
 @pytest.mark.parametrize("widget_type", [ListTableView, ListTableWidget, ListTreeWidget])

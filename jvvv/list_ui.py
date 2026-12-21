@@ -7,9 +7,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, Qt
-from PySide6.QtGui import QIcon, QMouseEvent
+from PySide6.QtGui import QIcon, QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import (
-    QAbstractItemView, QGridLayout, QGroupBox, QLabel, QLineEdit, QSizePolicy,
+    QAbstractItemView, QApplication, QGridLayout, QGroupBox, QLabel, QLineEdit, QSizePolicy,
     QSplitter, QTableView, QTableWidget, QTableWidgetItem,
     QTreeWidget, QVBoxLayout, QWidget,
 )
@@ -31,6 +31,22 @@ class _ListInteraction:
         if self.model() is not None and self.model().rowCount():
             scroll_bar = self.verticalScrollBar()
             scroll_bar.setMaximum(scroll_bar.maximum() + self.viewport().height() // 2)
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        horizontal = self.horizontalScrollBar()
+        if (
+            event.modifiers() in (Qt.KeyboardModifier.ShiftModifier, Qt.KeyboardModifier.AltModifier)
+            and event.angleDelta().y()
+            and not event.angleDelta().x()
+            and horizontal.maximum() > horizontal.minimum()
+        ):
+            # Let Qt handle wheel speed without Shift's page-at-a-time behavior.
+            wheel = QWheelEvent(event)
+            wheel.setModifiers(Qt.KeyboardModifier.NoModifier)
+            QApplication.sendEvent(horizontal, wheel)
+            event.setAccepted(wheel.isAccepted())
+            return
+        super().wheelEvent(event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if (
