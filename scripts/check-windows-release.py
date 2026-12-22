@@ -16,6 +16,10 @@ def main():
     files = {item["Type"]: feed / item["RelativeFileName"] for item in assets}
     assert files["Installer"].is_file()
     with tempfile.TemporaryDirectory() as temp, ZipFile(files["Full"]) as package:
+        assert package.read("lib/app/LOGO-LICENSE.md") == Path("LOGO-LICENSE.md").read_bytes()
+        logo = Path("jvvv/assets/brand/archive-studio.svg")
+        if logo.is_file():
+            assert package.read(f"lib/app/_internal/{logo.as_posix()}") == logo.read_bytes()
         root = Path(temp)
         current = root / "current"
         current.mkdir()

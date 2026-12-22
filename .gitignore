@@ -29,6 +29,7 @@ dist/
 /output/
 
 # IDE and editor settings
+*.[aA][iI]
 .idea/
 .vscode/
 *.swp

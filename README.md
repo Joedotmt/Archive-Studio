@@ -1,4 +1,4 @@
-# Archive Studio
+# <img src="jvvv/assets/brand/archive-studio.svg" width="36" alt=""> Archive Studio
 
 Archive Studio is a desktop catalogue application inspired by Virtual Volumes View.
 It scans removable drives or folders into user-managed `.jvvv` catalogue folders
@@ -98,12 +98,15 @@ On Windows, activate the environment with:
 python -m jvvv
 ```
 
-Archive Studio starts on **Home**. Choose **Open Catalogue…**, **Create Empty Catalogue…**,
-or **Create New Catalogue from Repository…**. These actions are available only
-on Home. The recent list remembers the last eight successfully opened catalogues
-on this computer, most recent first, and shows their names and full locations.
-Double-click an entry or use **Open Selected**; **Remove from List** only forgets
-the entry and leaves the catalogue on disk. Offline locations stay in the list.
+On the [Archive Studio start screen](manual/catalogues.html), choose **Open Catalogue**,
+**Create Empty Catalogue** or **New Catalogue from Repository**.
+
+**Recent catalogues** lists the last eight catalogues opened on this computer,
+most recent first. Click once to select an entry and double-click to open it.
+You can also select an entry with the arrow keys and press **Enter**.
+Click outside the list to clear the selection. Hover over an entry to see its full path. To forget an
+entry without deleting the catalogue, right-click it and choose **Remove from List**.
+Offline locations stay in the list.
 
 An open catalogue has its own workspace, with its name and location at the top.
 Use the Home button or **File → Close Catalogue** before opening or creating
@@ -120,12 +123,12 @@ scan path, and backup coverage. Use **Filter by backup result** to narrow the
 file list. The **Backups** button shows the details for the selection.
 
 The top bar has three menus: **File** for catalogue and volume actions, **View**
-for zoom, and **Window** for settings, managers, information, and Help. On Home,
+for zoom, and **Window** for settings, managers, information, and Help. On the start screen,
 Window contains **App Settings**, **Help** and, in installed Windows copies,
 the update command. With a catalogue open, it also
 offers **Catalogue Settings**, **Queue Manager**, **Snapshot Manager**, **Backups**,
 **Preview Manager**, and **Catalogue Information**. File keeps catalogue
-opening and creation actions on Home. In the workspace, File offers **Add Volume…**,
+opening and creation actions on the start screen. In the workspace, File offers **Add Volume…**,
 **Archive Project…**, and **Close Catalogue**. Click the catalogue path beside Home
 to reveal the catalogue folder in your file manager.
 
@@ -193,7 +196,7 @@ shows the drives inside a snapshot, and has three sections:
 - **Volumes in the selected snapshot** shows the saved volume names, counts,
   and changes for inspection.
 
-On **Home**, choose **Create New Catalogue from Repository…**: choose a repository
+On the start screen, select **New Catalogue from Repository**. Choose a repository
 folder, pick a snapshot (the latest is selected by default), and choose a new
 catalogue name and location. Review the repository, snapshot, and destination,
 then choose **Create and Open Catalogue**. Existing folders and files cannot be
@@ -209,7 +212,7 @@ separately with your normal file-copy or backup software.
 
 ## Usage
 
-1. On **Home**, choose **Create Empty Catalogue…** and name the `.jvvv` folder.
+1. On the start screen, choose **Create Empty Catalogue** and name the `.jvvv` folder.
 2. Choose **File > Add Volume…**.
 3. Choose a connected drive or folder and assign its drive ID. Archive Studio queues an
    initial scan. Add more drives if needed, then click **Apply** beside the
@@ -528,4 +531,8 @@ that instead of showing an empty store.
 
 Copyright © 2026 Joe Grech Esposito
 
-Archive Studio is licensed under the [Reciprocal Public License 1.5 (RPL-1.5)](LICENSE).
+Archive Studio's code is licensed under the [Reciprocal Public License 1.5 (RPL-1.5)](LICENSE).
+Joe Grech Esposito reserves all rights to the [logo and app icons](jvvv/assets/brand/).
+Under the [separate logo license](LOGO-LICENSE.md), copies with completely
+unchanged code may keep the original branding. If you change the code, use
+your own logos and icons unless Joe Grech Esposito gives prior written permission.

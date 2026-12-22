@@ -51,7 +51,7 @@ def test_menus_group_actions_and_windows_for_the_current_context(monkeypatch):
     application = QApplication.instance() or QApplication([])
     window = MainWindow()
     try:
-        assert window.windowTitle() == "Archive Studio - Home"
+        assert window.windowTitle() == "Archive Studio"
         assert (window.settings.organizationName(), window.settings.applicationName()) == ("JVVV", "Joemt Archive View")
         def visible_entries(menu):
             actions = [action for action in menu.actions() if action.isVisible()]

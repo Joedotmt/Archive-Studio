@@ -216,6 +216,33 @@ QAbstractItemView::item:selected:!active {
     background-color: __INACTIVE_SELECTION__;
 }
 
+QListWidget#recentCatalogues {
+    border: 0;
+    background-color: __SURFACE__;
+    border-radius: 0;
+}
+
+QListWidget#recentCatalogues::item {
+    padding: 0;
+    border-radius: 0;
+}
+
+QPushButton[homeAction="true"] {
+    min-height: 32px;
+    padding: 3px 12px;
+    border-radius: 0;
+    font-weight: 500;
+}
+
+QPushButton#welcomeSettings, QMenu#recentCatalogueMenu {
+    border-radius: 0;
+}
+
+QPushButton#welcomeSettings:enabled:!hover:!pressed:!focus {
+    background-color: __SURFACE__;
+    border-color: transparent;
+}
+
 QHeaderView, QHeaderView::section {
     color: __FOREGROUND__;
     background-color: __HEADER__;

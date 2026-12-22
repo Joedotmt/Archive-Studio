@@ -7,8 +7,8 @@ name = "archive-studio"
 version = "0.1.0"
 description = "Archive Studio catalogue browser and scanner"
 readme = "README.md"
-license = "RPL-1.5"
-license-files = ["LICENSE"]
+license = "RPL-1.5 AND LicenseRef-Joemt-Logos"
+license-files = ["LICENSE", "LOGO-LICENSE.md"]
 requires-python = ">=3.9"
 dependencies = [
   "PySide6>=6.6",
@@ -27,4 +27,4 @@ where = ["."]
 include = ["jvvv*"]
 
 [tool.setuptools.package-data]
-jvvv = ["assets/*.svg"]
+jvvv = ["assets/*.svg", "assets/brand/*.svg"]

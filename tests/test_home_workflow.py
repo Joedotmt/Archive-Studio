@@ -8,11 +8,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import QPoint, QSettings, Qt
-from PySide6.QtGui import QTextDocumentFragment
+from PySide6.QtGui import QContextMenuEvent, QTextDocumentFragment
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QPushButton
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QLabel, QMenu, QMessageBox, QPushButton
 
 from jvvv.app import (
+    APP_ICON,
+    HelpDialog,
     LAST_CATALOGUE_PATH_SETTING,
     MAX_RECENT_CATALOGUES,
     RECENT_CATALOGUE_PATHS_SETTING,
@@ -55,6 +57,39 @@ def create_in_window(window, monkeypatch, target):
     assert window.catalogue_path == target
 
 
+@pytest.mark.skipif(not APP_ICON.is_file(), reason="Build without app artwork")
+def test_app_icon_on_home_and_help(window):
+    assert not window.windowIcon().pixmap(32, 32).isNull()
+    help_dialog = HelpDialog(window)
+    for page in (window.welcome_page, help_dialog):
+        logo = page.findChild(QLabel, "appLogo")
+        assert not logo.pixmap().isNull()
+    assert window.welcome_logo.pixmap().deviceIndependentSize().width() >= 96
+    assert "The logo is separately licensed." in help_dialog._help_html()
+    help_dialog.close()
+
+
+def test_empty_start_screen_shows_only_the_main_actions(window):
+    window.show()
+    QApplication.processEvents()
+    assert window.windowHandle().title() == "Archive Studio"
+    assert window.welcome_title_label.text() == "Archive Studio"
+    assert [button.text() for button in window.home_buttons] == [
+        "Open Catalogue", "Create Empty Catalogue", "New Catalogue from Repository",
+    ]
+    assert all(button.objectName() != "primaryButton" for button in window.home_buttons)
+    assert window.welcome_settings_button.text() == "App Settings"
+    notice = window.welcome_page.findChild(QLabel, "mutedLabel")
+    assert notice.text() == "Licenced under RPL-1.5"
+    assert "RPL-1.5" in notice.toolTip()
+    assert "logo" not in notice.toolTip().lower()
+    assert window.recent_catalogues.isHidden()
+    assert window.recent_title.isHidden()
+    assert set(window.welcome_page.findChildren(QPushButton)) == {
+        *window.home_buttons, window.welcome_settings_button,
+    }
+
+
 def test_startup_stays_on_home_and_migrates_the_previous_last_location(window, monkeypatch, tmp_path):
     previous = str(tmp_path / "Previously Open.jvvv")
     window.settings.setValue(LAST_CATALOGUE_PATH_SETTING, previous)
@@ -64,7 +99,7 @@ def test_startup_stays_on_home_and_migrates_the_previous_last_location(window, m
     assert window.db is None
     assert window.stack.currentWidget() is window.welcome_page
     assert load_recent_catalogue_paths(window.settings) == [previous]
-    assert window.recent_catalogue_table.item(0, 1).text() == previous
+    assert window.recent_catalogues.item(0).toolTip() == previous
     assert [action.text() for action in window.window_menu.actions() if action.isVisible()] == [
         "App Settings", "Help",
     ]
@@ -86,7 +121,14 @@ def test_successful_create_and_recent_open_return_to_the_same_catalogue(window, 
     assert opened == [(path, True)]
     assert window.close_catalogue()
     assert window.stack.currentWidget() is window.welcome_page
-    window.recent_open_button.click()
+    QApplication.processEvents()
+    recent = window.recent_catalogues
+    point = recent.visualItemRect(recent.item(0)).center()
+    QTest.mouseClick(recent.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    assert recent.item(0).isSelected()
+    assert window.stack.currentWidget() is window.welcome_page
+    assert not window._catalogue_open_in_progress()
+    QTest.mouseDClick(recent.viewport(), Qt.MouseButton.LeftButton, pos=point)
     wait_for_open(window)
     assert window.catalogue_path == path
     assert window.db.list_volumes()[0]["name"] == "Archive drive"
@@ -104,7 +146,33 @@ def test_recent_history_is_bounded_deduplicated_and_persistent(window, tmp_path)
     ]
     reader = QSettings(window.settings.fileName(), QSettings.Format.IniFormat)
     assert load_recent_catalogue_paths(reader) == expected
-    assert window.recent_catalogue_table.rowCount() == MAX_RECENT_CATALOGUES
+    recent = window.recent_catalogues
+    assert recent.count() == MAX_RECENT_CATALOGUES
+    window.show()
+    QApplication.processEvents()
+    assert recent.isVisible()
+    assert recent.verticalScrollBar().maximum() == 0
+    for row in range(recent.count()):
+        rect = recent.visualItemRect(recent.item(row))
+        assert rect.height() >= recent.fontMetrics().height()
+        assert recent.viewport().rect().contains(rect)
+
+
+def test_arrow_keys_keep_the_current_recent_visible_in_short_windows(window, tmp_path):
+    for i in range(MAX_RECENT_CATALOGUES):
+        window.remember_recent_catalogue(tmp_path / f"Catalogue {i}.jvvv")
+    window.resize(880, 500)
+    window.show()
+    recent = window.recent_catalogues
+    recent.setFocus()
+    QApplication.processEvents()
+    recent.setCurrentRow(0)
+    for _ in range(MAX_RECENT_CATALOGUES - 1):
+        QTest.keyClick(recent, Qt.Key.Key_Down)
+    assert recent.currentRow() == MAX_RECENT_CATALOGUES - 1
+    viewport = window.welcome_page.viewport()
+    rect = recent.visualItemRect(recent.currentItem())
+    assert viewport.rect().contains(recent.viewport().mapTo(viewport, rect.bottomLeft()))
 
 
 def test_recent_locations_do_not_probe_offline_drives(window, monkeypatch, tmp_path):
@@ -114,8 +182,8 @@ def test_recent_locations_do_not_probe_offline_drives(window, monkeypatch, tmp_p
     window.refresh_recent_catalogues()
     opened = []
     monkeypatch.setattr(window, "open_catalogue_path", lambda path: opened.append(path))
-    window.recent_catalogue_table.selectRow(1)
-    window.recent_catalogue_table.doubleClicked.emit(window.recent_catalogue_table.model().index(1, 0))
+    window.recent_catalogues.setCurrentRow(1)
+    QTest.keyClick(window.recent_catalogues, Qt.Key.Key_Return)
     assert opened == [Path(locations[1])]
     assert load_recent_catalogue_paths(window.settings) == locations
 
@@ -125,7 +193,8 @@ def test_failed_recent_open_keeps_history_and_returns_to_a_usable_home(window, m
     window.remember_recent_catalogue(missing)
     errors = []
     monkeypatch.setattr(QMessageBox, "critical", lambda *args: errors.append(args))
-    window.recent_open_button.click()
+    window.recent_catalogues.setCurrentRow(0)
+    QTest.keyClick(window.recent_catalogues, Qt.Key.Key_Enter)
     deadline = time.monotonic() + 15
     while not errors and time.monotonic() < deadline:
         QApplication.instance().processEvents()
@@ -137,23 +206,120 @@ def test_failed_recent_open_keeps_history_and_returns_to_a_usable_home(window, m
     assert all(action.isEnabled() for action in window.home_actions)
 
 
-def test_removing_the_last_recent_entry_only_forgets_the_location(window, tmp_path):
+def remove_from_context_menu(window, monkeypatch, row):
+    recent = window.recent_catalogues
+    window.show()
+    QApplication.processEvents()
+    viewport = recent.viewport()
+    point = recent.visualItemRect(recent.item(row)).center()
+
+    class TestMenu(QMenu):
+        def exec(self, _position):
+            return next(action for action in self.actions() if action.text() == "Remove from List")
+
+    monkeypatch.setattr("jvvv.recent_catalogues.QMenu", TestMenu)
+    event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, point, viewport.mapToGlobal(point))
+    QApplication.sendEvent(viewport, event)
+
+
+def test_only_left_double_click_opens_a_recent_catalogue(window, tmp_path, monkeypatch):
+    path = tmp_path / "Archive.jvvv"
+    window.remember_recent_catalogue(path)
+    window.show()
+    QApplication.processEvents()
+    recent = window.recent_catalogues
+    point = recent.visualItemRect(recent.item(0)).center()
+    opened = []
+    monkeypatch.setattr(window, "open_catalogue_path", opened.append)
+    for button in (Qt.MouseButton.MiddleButton, Qt.MouseButton.RightButton, Qt.MouseButton.LeftButton):
+        QTest.mouseClick(recent.viewport(), button, pos=point)
+        assert not opened
+        QTest.mouseDClick(recent.viewport(), button, pos=point)
+    assert opened == [path]
+
+
+def test_click_outside_recent_catalogues_clears_the_selection(window, tmp_path, monkeypatch):
+    window.remember_recent_catalogue(tmp_path / "Archive.jvvv")
+    window.show()
+    QApplication.processEvents()
+    recent = window.recent_catalogues
+    point = recent.visualItemRect(recent.item(0)).center()
+    opened = []
+    monkeypatch.setattr(window, "open_catalogue_path", opened.append)
+
+    for outside in (window.welcome_page.widget(), window.welcome_title_label, window.statusBar()):
+        QTest.mouseClick(recent.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        assert recent.item(0).isSelected()
+        QTest.mouseClick(outside, Qt.MouseButton.LeftButton, pos=QPoint(5, 5))
+        assert not recent.selectedItems()
+        assert recent.currentItem() is None
+        QTest.keyClick(recent, Qt.Key.Key_Return)
+    assert not opened
+    assert recent.count() == 1
+
+
+def test_dismissing_recent_menu_leaves_no_mouse_selection(window, tmp_path, monkeypatch):
+    window.remember_recent_catalogue(tmp_path / "One.jvvv")
+    window.remember_recent_catalogue(tmp_path / "Two.jvvv")
+    window.show()
+    QApplication.processEvents()
+    recent = window.recent_catalogues
+    viewport = recent.viewport()
+    point = recent.visualItemRect(recent.item(1)).center()
+    opened = []
+    monkeypatch.setattr(window, "open_catalogue_path", opened.append)
+
+    class DismissMenu(QMenu):
+        def exec(self, _position):
+            return None
+
+    monkeypatch.setattr("jvvv.recent_catalogues.QMenu", DismissMenu)
+    recent.setCurrentRow(0)
+    QTest.mouseClick(viewport, Qt.MouseButton.RightButton, pos=point)
+    assert not recent.selectedItems()
+    event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, point, viewport.mapToGlobal(point))
+    QApplication.sendEvent(viewport, event)
+    assert not recent.selectedItems()
+    assert recent.currentItem() is None
+    assert not opened
+    assert recent.count() == 2
+    QTest.keyClick(recent, Qt.Key.Key_Down)
+    assert recent.currentRow() == 0
+
+
+def test_context_menu_forgets_the_clicked_row_without_opening_it(window, tmp_path, monkeypatch):
+    paths = [tmp_path / "One" / "Archive.jvvv", tmp_path / "Two" / "Archive.jvvv"]
+    for path in paths:
+        window.remember_recent_catalogue(path)
+    opened = []
+    monkeypatch.setattr(window, "open_catalogue_path", opened.append)
+    window.recent_catalogues.setCurrentRow(0)
+    remove_from_context_menu(window, monkeypatch, 1)
+    assert not opened
+    assert load_recent_catalogue_paths(window.settings) == [str(paths[1])]
+    assert window.recent_catalogues.item(0).toolTip() == str(paths[1])
+
+
+def test_removing_the_last_recent_entry_only_forgets_the_location(window, tmp_path, monkeypatch):
     path = tmp_path / "Keep.jvvv"
     path.mkdir()
     marker = path / "keep.txt"
     marker.write_text("keep", encoding="utf-8")
     window.remember_recent_catalogue(path)
-    window.recent_remove_button.click()
+    remove_from_context_menu(window, monkeypatch, 0)
     assert load_recent_catalogue_paths(window.settings) == []
     assert marker.read_text(encoding="utf-8") == "keep"
     reader = QSettings(window.settings.fileName(), QSettings.Format.IniFormat)
     assert load_recent_catalogue_paths(reader) == []
-    assert not window.recent_open_button.isEnabled()
+    assert window.recent_catalogues.isHidden()
+    assert window.recent_title.isHidden()
 
 
 def test_home_commands_are_blocked_while_open_and_return_home_can_be_cancelled(window, monkeypatch, tmp_path):
+    window.show()
     path = tmp_path / "Active.jvvv"
     create_in_window(window, monkeypatch, path)
+    assert window.windowHandle().title() == "Archive Studio - Active.jvvv"
     monkeypatch.setattr(window, "_choose_new_catalogue_path", lambda: pytest.fail("New while open"))
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: pytest.fail("Picker while open"))
     window.new_catalogue()
@@ -169,9 +335,11 @@ def test_home_commands_are_blocked_while_open_and_return_home_can_be_cancelled(w
     window.home_button.click()
     assert window.catalogue_path == path
     assert window.stack.currentWidget() is window.catalogue_page
+    assert window.windowHandle().title() == "Archive Studio - Active.jvvv"
     monkeypatch.setattr(window, "_confirm_snapshot_before_close", lambda: True)
     window.home_button.click()
     assert window.db is None
+    assert window.windowHandle().title() == "Archive Studio"
     assert all(action.isVisible() and action.isEnabled() for action in window.home_actions)
 
 
@@ -179,15 +347,15 @@ def test_loading_and_repository_work_disable_home_actions_and_recent_opening(win
     window.remember_recent_catalogue(tmp_path / "Recent.jvvv")
     window._set_catalogue_loading(True)
     assert all(not action.isEnabled() for action in window.home_actions)
-    assert not window.recent_open_button.isEnabled()
+    assert not window.recent_catalogues.isEnabled()
     window._set_catalogue_loading(False)
-    assert window.recent_open_button.isEnabled()
+    assert window.recent_catalogues.isEnabled()
     window._set_repository_running(True)
     assert not window.welcome_restore_button.isEnabled()
-    assert not window.recent_open_button.isEnabled()
+    assert not window.recent_catalogues.isEnabled()
     window._set_repository_running(False)
     assert window.welcome_restore_button.isEnabled()
-    assert window.recent_open_button.isEnabled()
+    assert window.recent_catalogues.isEnabled()
 
 
 def test_home_cancel_button_cancels_repository_creation(window):

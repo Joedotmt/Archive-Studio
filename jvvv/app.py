@@ -84,6 +84,7 @@ from .config import APP_NAME
 from .project_removal import move_project_original, may_be_project_source
 from .list_ui import BrowserWorkspace, ListTableView, ListTableWidget, ListTreeWidget, StandardTableModel, TableColumn
 from .projects_ui import ProjectsView
+from .recent_catalogues import RecentCatalogueList
 from .project_marker import index_previous_scan
 from .archive_job import (
     VERIFY_PHASE,
@@ -235,7 +236,8 @@ SEARCH_INCLUDE_PATHS_SETTING = "search/includePaths"
 THEME_STYLE_SETTING = "appearance/themeStyle"
 COLOR_MODE_SETTING = "appearance/colorMode"
 ACCENT_COLOR_SETTING = "appearance/accentColor"
-LICENSE_NOTICE = f"{APP_NAME} is licensed under the Reciprocal Public License 1.5 (RPL-1.5)."
+APP_ICON = Path(__file__).parent / "assets" / "brand" / "archive-studio.svg"
+CODE_LICENSE_NOTICE = f"{APP_NAME} code is licensed under the Reciprocal Public License 1.5 (RPL-1.5)."
 CATALOGUE_FILE_FILTER = f"{APP_NAME} Catalogues (*.jvvv)"
 REPOSITORY_FILE_FILTER = f"{APP_NAME} Snapshot Repositories (*.jvvvrepo)"
 CATALOGUE_PROBE_ARGUMENT = "--catalogue-location-probe"
@@ -2302,8 +2304,8 @@ class SnapshotHistoryDialog(QDialog):
         self.close_button.clicked.connect(self.close)
         buttons = QHBoxLayout()
         home_note = QLabel(
-            "To create another catalogue from a snapshot, return Home and choose "
-            "Create New Catalogue from Repository."
+            "To create another catalogue from a snapshot, return to the start screen "
+            "and choose New Catalogue from Repository."
         )
         home_note.setObjectName("mutedLabel")
         home_note.setWordWrap(True)
@@ -2826,6 +2828,14 @@ class PreferencesDialog(QDialog):
         return self._accent_color
 
 
+def add_app_logo(layout: QHBoxLayout | QVBoxLayout, size: int) -> None:
+    if APP_ICON.is_file():
+        logo = QLabel()
+        logo.setObjectName("appLogo")
+        logo.setPixmap(QIcon(str(APP_ICON)).pixmap(QSize(size, size), logo.devicePixelRatioF()))
+        layout.addWidget(logo, 0, Qt.AlignmentFlag.AlignCenter)
+
+
 class HelpDialog(QDialog):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -2856,17 +2866,28 @@ class HelpDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(10)
-        layout.addWidget(title)
-        layout.addWidget(subtitle)
+        heading = QHBoxLayout()
+        add_app_logo(heading, 48)
+        text = QVBoxLayout()
+        text.setSpacing(2)
+        text.addWidget(title)
+        text.addWidget(subtitle)
+        heading.addLayout(text, 1)
+        layout.addLayout(heading)
         layout.addSpacing(6)
         layout.addWidget(content, 1)
         layout.addWidget(buttons)
 
     def _help_html(self) -> str:
         sections = [
-            ("1. Create a catalogue",
-             "Start on <b>Home</b>: open a recent catalogue, choose <b>Open Catalogue</b>, "
-             "or choose <b>Create Empty Catalogue</b> and pick a name. "
+            ("1. Open or create a catalogue",
+             "On the start screen, choose <b>Open Catalogue</b> to open a <code>.jvvv</code> folder "
+             "or <b>Create Empty Catalogue</b> to start a new one. "
+             "Under <b>Recent catalogues</b>, click once to select a catalogue or double-click to open it. "
+             "You can also select it with the arrow keys and press <b>Enter</b>. "
+             "Click outside the list to clear the selection. "
+             "To forget a recent catalogue without deleting it, right-click its entry and choose "
+             "<b>Remove from List</b>. "
              "Use the Home button or <b>File → Close Catalogue</b> before opening another. "
              "The <b>Window</b> menu opens settings, managers, catalogue information, and Help. "
              "App Settings and Help are always available; catalogue windows appear while a catalogue is open. "
@@ -2897,7 +2918,7 @@ class HelpDialog(QDialog):
              "seconds and a few megabytes. <b>Snapshot Manager</b> lists every "
              "snapshot, shows what changed and the volumes it contains, "
              "deletes old snapshots, and reclaims unused space or verifies the "
-             "repository. On <b>Home</b>, <b>Create New Catalogue from Repository</b> creates a "
+             "repository. On the start screen, <b>New Catalogue from Repository</b> creates a "
              "catalogue folder from any repository. Snapshots do not include offline "
              "preview files; to back up previews, copy the configured preview directory "
              "separately with your normal file-copy or backup software."),
@@ -2924,6 +2945,9 @@ class HelpDialog(QDialog):
         section_html = "".join(
             f"<h2>{title}</h2><p>{body}</p>" for title, body in sections
         )
+        notice = CODE_LICENSE_NOTICE
+        if APP_ICON.is_file():
+            notice += " The logo is separately licensed. All rights reserved."
         return f"""
         <style>
             body {{ font-size: 14px; }}
@@ -2933,11 +2957,11 @@ class HelpDialog(QDialog):
             a {{ text-decoration: none; }}
         </style>
         <h1>Quick start</h1>
-        <p><b>Home → Open or Create Catalogue → Browse or Search → Close Catalogue</b></p>
+        <p><b>Open or Create Catalogue → Browse or Search → Close Catalogue</b></p>
         {section_html}
         <hr>
         <p><b>About</b><br>{APP_NAME} by Joemt<br>
-        {LICENSE_NOTICE}<br>
+        {notice}<br>
         <a href="https://github.com/Joedotmt/Archive-Studio">Source code</a>
         &nbsp;·&nbsp; <a href="https://joe.mt">joe.mt</a></p>
         """
@@ -3925,6 +3949,8 @@ class MainWindow(QMainWindow):
         self.catalogue_probe_timer.timeout.connect(self.on_catalogue_probe_timeout)
 
         self.setWindowTitle(APP_NAME)
+        if APP_ICON.is_file():
+            self.setWindowIcon(QIcon(str(APP_ICON)))
         self.resize(1180, 760)
         self.setStatusBar(QStatusBar())
         self.statusBar().setSizeGripEnabled(False)
@@ -4097,14 +4123,7 @@ class MainWindow(QMainWindow):
             )
 
         if hasattr(self, "welcome_title_label"):
-            title_font = QFont(QApplication.font())
-            point_size = title_font.pointSizeF()
-            if point_size > 0:
-                title_font.setPointSizeF(point_size + (8 * self.ui_zoom))
-            elif title_font.pixelSize() > 0:
-                title_font.setPixelSize(title_font.pixelSize() + self.scaled_ui_value(8))
-            title_font.setBold(True)
-            self.welcome_title_label.setFont(title_font)
+            self._scale_welcome_page()
         if hasattr(self, "catalogue_name_label"):
             name_font = QFont(QApplication.font())
             name_font.setBold(True)
@@ -4137,10 +4156,6 @@ class MainWindow(QMainWindow):
             self.projects_view.apply_scale(self.scaled_ui_value)
         if hasattr(self, "browser_splitter"):
             self.browser_splitter.setHandleWidth(self.scaled_ui_value(3))
-        if hasattr(self, "welcome_new_button"):
-            for button in self.home_buttons:
-                button.setMinimumWidth(self.scaled_ui_value(320))
-            self.refresh_recent_catalogues()
         if hasattr(self, "catalogue_loading_progress"):
             self.catalogue_loading_path_label.setMaximumWidth(self.scaled_ui_value(700))
             self.catalogue_loading_progress.setMinimumWidth(self.scaled_ui_value(420))
@@ -4165,10 +4180,8 @@ class MainWindow(QMainWindow):
             if spacing is not None:
                 layout.setSpacing(self.scaled_ui_value(spacing))
 
-        for name in ("welcome_layout", "loading_layout"):
-            layout = getattr(self, name, None)
-            if layout is not None:
-                layout.setSpacing(self.scaled_ui_value(14))
+        if hasattr(self, "loading_layout"):
+            self.loading_layout.setSpacing(self.scaled_ui_value(14))
 
     def scaled_ui_value(self, value: int) -> int:
         return max(1, round(value * self.ui_zoom))
@@ -4236,77 +4249,98 @@ class MainWindow(QMainWindow):
         page.setWidgetResizable(True)
         page.setFrameShape(QScrollArea.Shape.NoFrame)
         content = QWidget()
-        layout = QVBoxLayout(content)
-        self.welcome_layout = layout
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.setSpacing(14)
+        outer = QHBoxLayout(content)
+        outer.setContentsMargins(24, 16, 24, 16)
+        outer.addStretch()
+        self.welcome_panel = QWidget()
+        outer.addWidget(self.welcome_panel, 1, Qt.AlignmentFlag.AlignVCenter)
+        outer.addStretch()
+        layout = QVBoxLayout(self.welcome_panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
-        title = QLabel("Home")
-        title.setObjectName("welcomeTitle")
-        title_font = title.font()
-        title_font.setPointSize(title_font.pointSize() + 8)
-        title_font.setBold(True)
-        title.setFont(title_font)
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.welcome_title_label = title
+        self.welcome_logo = QLabel(objectName="appLogo")
+        self.welcome_logo.setVisible(APP_ICON.is_file())
+        layout.addWidget(self.welcome_logo, 0, Qt.AlignmentFlag.AlignCenter)
+        self.welcome_title_label = QLabel(APP_NAME, objectName="welcomeTitle")
+        self.welcome_title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.welcome_title_label)
 
-        description = QLabel("Open a catalogue, start an empty one, or create one from a repository snapshot.")
-        description.setObjectName("mutedLabel")
-        description.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        description.setWordWrap(True)
-
-        self.welcome_new_button = QPushButton("Create Empty Catalogue…")
-        self.welcome_open_button = QPushButton("Open Catalogue…")
-        self.welcome_open_button.setObjectName("primaryButton")
-        self.welcome_restore_button = QPushButton("Create New Catalogue from Repository…")
-        self.welcome_settings_button = QPushButton("App Settings…")
+        self.welcome_open_button = QPushButton("Open Catalogue")
+        self.welcome_new_button = QPushButton("Create Empty Catalogue")
+        self.welcome_restore_button = QPushButton("New Catalogue from Repository")
+        self.welcome_restore_button.setToolTip(self.restore_snapshot_action.toolTip())
         self.home_buttons = [
             self.welcome_open_button, self.welcome_new_button, self.welcome_restore_button,
         ]
+        self.welcome_actions = QHBoxLayout()
         for button in self.home_buttons:
-            button.setMinimumWidth(320)
+            button.setProperty("homeAction", True)
+            self.welcome_actions.addWidget(button, 1)
+        layout.addLayout(self.welcome_actions)
 
-        recent_group = QGroupBox("Recent catalogues")
-        recent_group.setMaximumWidth(900)
-        recent_group.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
-        recent_layout = QVBoxLayout(recent_group)
-        recent_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-        self.recent_catalogue_table = ListTableWidget(["Catalogue", "Location"])
-        self.recent_catalogue_table.setColumnWidth(0, 220)
-        self.recent_catalogue_table.doubleClicked.connect(lambda _index: self.open_recent_catalogue())
-        self.recent_catalogue_table.itemSelectionChanged.connect(self.update_recent_catalogue_buttons)
-        self.recent_empty_label = QLabel("Catalogues you open will appear here, most recent first.")
-        self.recent_empty_label.setObjectName("mutedLabel")
-        self.recent_open_button = QPushButton("Open Selected")
-        self.recent_open_button.clicked.connect(self.open_recent_catalogue)
-        self.recent_remove_button = QPushButton("Remove from List")
-        self.recent_remove_button.setToolTip("Forget this recent entry; the catalogue stays on disk")
-        self.recent_remove_button.clicked.connect(self.remove_recent_catalogue)
-        recent_buttons = QHBoxLayout()
-        recent_buttons.addWidget(self.recent_open_button)
-        recent_buttons.addWidget(self.recent_remove_button)
-        recent_buttons.addStretch(1)
-        recent_layout.addWidget(self.recent_empty_label)
-        recent_layout.addWidget(self.recent_catalogue_table)
-        recent_layout.addLayout(recent_buttons)
+        self.recent_title = QLabel("Recent catalogues")
+        layout.addWidget(self.recent_title)
+        self.recent_catalogues = RecentCatalogueList()
+        self.recent_title.setBuddy(self.recent_catalogues)
+        self.recent_catalogues.open_requested.connect(self.open_recent_catalogue)
+        self.recent_catalogues.remove_requested.connect(self.remove_recent_catalogue)
+        self.recent_catalogues.currentRowChanged.connect(self._reveal_recent_row)
+        layout.addWidget(self.recent_catalogues)
 
-        layout.addWidget(title)
-        layout.addWidget(description)
-        layout.addSpacing(8)
-        layout.addWidget(self.welcome_open_button, 0, Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.welcome_new_button, 0, Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.welcome_restore_button, 0, Qt.AlignmentFlag.AlignCenter)
-        layout.addSpacing(8)
-        layout.addWidget(recent_group)
-        layout.addWidget(self.welcome_settings_button, 0, Qt.AlignmentFlag.AlignCenter)
-        license_label = QLabel(LICENSE_NOTICE)
-        license_label.setObjectName("mutedLabel")
-        license_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.welcome_footer = QHBoxLayout()
+        license_label = QLabel("Licenced under RPL-1.5", objectName="mutedLabel")
+        license_label.setToolTip(CODE_LICENSE_NOTICE)
         license_label.setWordWrap(True)
-        layout.addWidget(license_label)
-        self.refresh_recent_catalogues()
+        self.welcome_footer.addWidget(license_label, 1)
+        self.welcome_settings_button = QPushButton("App Settings", objectName="welcomeSettings")
+        self.welcome_footer.addWidget(self.welcome_settings_button)
+        layout.addLayout(self.welcome_footer)
+
+        # Background clicks bubble to the page. Controls handle their own presses.
+        for widget in (
+            page, page.horizontalScrollBar(), page.verticalScrollBar(),
+            *self.home_buttons, self.welcome_settings_button, self.app_menu_bar, self.statusBar(),
+        ):
+            widget.installEventFilter(self.recent_catalogues)
+
+        self._scale_welcome_page()
         page.setWidget(content)
         return page
+
+    def _style_welcome_panel(self, theme_style: str) -> None:
+        # Override Fusion's native rounded buttons only inside the start panel.
+        self.welcome_panel.setStyleSheet("""
+            QPushButton {
+                background-color: palette(button);
+                border: 1px solid palette(mid);
+                padding: 3px 8px;
+            }
+            QPushButton:hover { background-color: palette(midlight); }
+            QPushButton:pressed { background-color: palette(mid); }
+            QPushButton:focus { border-color: palette(highlight); }
+        """ if theme_style == FUSION_THEME else "")
+
+    def _scale_welcome_page(self) -> None:
+        scale = self.scaled_ui_value
+        self._style_welcome_panel(self.theme_style)
+        self.welcome_panel.setMaximumWidth(scale(720))
+        if not self.welcome_logo.isHidden():
+            size = QSize(scale(104), scale(104))
+            self.welcome_logo.setPixmap(self.windowIcon().pixmap(size, self.devicePixelRatioF()))
+        font = QFont(QApplication.font())
+        font.setBold(True)
+        font.setPixelSize(scale(34))
+        self.welcome_title_label.setFont(font)
+        self.welcome_title_label.setContentsMargins(0, scale(12), 0, scale(24))
+        self.welcome_actions.setSpacing(scale(10))
+        for button in self.home_buttons:
+            button.setMinimumHeight(scale(38))
+        self.recent_title.setContentsMargins(0, scale(24), 0, scale(10))
+        font.setPixelSize(scale(16))
+        self.recent_title.setFont(font)
+        self.recent_catalogues.fit_rows()
+        self.welcome_footer.setContentsMargins(0, scale(20), 0, 0)
 
     def _build_loading_page(self) -> QWidget:
         page = QWidget()
@@ -4350,28 +4384,16 @@ class MainWindow(QMainWindow):
 
     def refresh_recent_catalogues(self) -> None:
         paths = load_recent_catalogue_paths(self.settings)
-        self.recent_catalogue_table.setRowCount(0)
-        for path in paths:
-            self.recent_catalogue_table.append_text_row((Path(path).name, path), user_data=path, tooltip=path)
-        self.recent_empty_label.setVisible(not paths)
-        self.recent_catalogue_table.setVisible(bool(paths))
-        self.recent_open_button.setVisible(bool(paths))
-        self.recent_remove_button.setVisible(bool(paths))
-        if paths:
-            table = self.recent_catalogue_table
-            row_height = max(table.fontMetrics().height() + 12, self.scaled_ui_value(26))
-            table.verticalHeader().setDefaultSectionSize(row_height)
-            table.setFixedHeight(min(
-                self.scaled_ui_value(250),
-                table.horizontalHeader().sizeHint().height() + len(paths) * row_height
-                + table.frameWidth() * 2 + 4,
-            ))
-            self.recent_catalogue_table.selectRow(0)
-        self.update_recent_catalogue_buttons()
+        self.recent_title.setVisible(bool(paths))
+        self.recent_catalogues.set_paths(paths)
 
-    def selected_recent_catalogue(self) -> str | None:
-        items = self.recent_catalogue_table.selectedItems()
-        return str(items[0].data(Qt.ItemDataRole.UserRole)) if items else None
+    def _reveal_recent_row(self, row: int) -> None:
+        recent = self.recent_catalogues
+        if row < 0 or not recent.hasFocus():
+            return
+        rect = recent.visualItemRect(recent.item(row))
+        center = recent.viewport().mapTo(self.welcome_page.widget(), rect.center())
+        self.welcome_page.ensureVisible(center.x(), center.y(), 0, rect.height() // 2 + 2)
 
     def _home_commands_available(self) -> bool:
         return (
@@ -4382,11 +4404,6 @@ class MainWindow(QMainWindow):
             and not self._catalogue_open_in_progress()
             and self.repository_worker is None
         )
-
-    def update_recent_catalogue_buttons(self) -> None:
-        enabled = self._home_commands_available() and self.selected_recent_catalogue() is not None
-        self.recent_open_button.setEnabled(enabled)
-        self.recent_remove_button.setEnabled(enabled)
 
     def remember_recent_catalogue(self, path: Path) -> None:
         location = os.path.abspath(os.path.expanduser(str(path)))
@@ -4400,18 +4417,12 @@ class MainWindow(QMainWindow):
         self.settings.sync()
         self.refresh_recent_catalogues()
 
-    def open_recent_catalogue(self) -> None:
-        if not self._home_commands_available():
-            return
-        path = self.selected_recent_catalogue()
-        if path is not None:
+    def open_recent_catalogue(self, path: str) -> None:
+        if self._home_commands_available():
             self.open_catalogue_path(Path(path))
 
-    def remove_recent_catalogue(self) -> None:
+    def remove_recent_catalogue(self, path: str) -> None:
         if not self._home_commands_available():
-            return
-        path = self.selected_recent_catalogue()
-        if path is None:
             return
         paths = [existing for existing in load_recent_catalogue_paths(self.settings) if existing != path]
         self.settings.setValue(RECENT_CATALOGUE_PATHS_SETTING, paths)
@@ -5038,6 +5049,8 @@ class MainWindow(QMainWindow):
                 color_mode,
                 accent_color,
             )
+            if hasattr(self, "welcome_panel"):
+                self._style_welcome_panel(theme_style)
             if hasattr(self, "home_button"):
                 self.home_button.setIcon(home_icon(application.palette()))
 
@@ -6978,8 +6991,7 @@ class MainWindow(QMainWindow):
             action.setEnabled(home_enabled)
         for button in self.home_buttons:
             button.setEnabled(home_enabled)
-        self.recent_catalogue_table.setEnabled(home_enabled)
-        self.update_recent_catalogue_buttons()
+        self.recent_catalogues.setEnabled(home_enabled)
         for action in self.catalogue_actions:
             action.setVisible(is_open)
         self._update_archive_action()
@@ -7027,8 +7039,8 @@ class MainWindow(QMainWindow):
         self.statusBar().clearMessage()
 
     def _update_window_title(self) -> None:
-        if self.catalogue_path is None:
-            self.setWindowTitle(f"{APP_NAME} - Home")
+        if not self._catalogue_ui_open or self.catalogue_path is None:
+            self.setWindowTitle(APP_NAME)
             self.catalogue_name_label.clear()
             self.catalogue_path_label.clear()
         else:
@@ -9888,6 +9900,7 @@ def main() -> int:
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("JVVV")
     window = MainWindow()
+    app.setWindowIcon(window.windowIcon())
     if sys.platform == "win32" and getattr(sys, "frozen", False):
         from .updates import installed_updater
 
