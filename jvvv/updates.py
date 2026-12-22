@@ -1,4 +1,4 @@
-"""Windows updates for copies installed by Velopack."""
+"""Velopack download, confirmation and safe restart for Archive Studio."""
 from __future__ import annotations
 
 import os
@@ -22,10 +22,10 @@ def _manager():
     return velopack.UpdateManager(velopack.GithubSource(REPOSITORY, prerelease=False))
 
 
-def download_update() -> int:
+def download_update(*, manager_factory=None) -> int:
     """Run network and delta work in a child process with no catalogue access."""
     try:
-        manager = _manager()
+        manager = _manager() if manager_factory is None else manager_factory()
         update = manager.check_for_updates()
         if update is None:
             return 0

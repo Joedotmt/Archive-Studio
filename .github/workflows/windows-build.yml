@@ -1,4 +1,4 @@
-name: Windows Build
+name: Desktop release
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       publish:
-        description: 'Publish release'
+        description: 'Publish Windows and Linux together'
         type: boolean
         default: false
   push:
@@ -106,27 +106,90 @@ jobs:
           path: dist/Releases/
           if-no-files-found: error
 
+  build-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+      - name: Install build dependencies
+        run: |
+          python -m pip install -r requirements.txt pyinstaller==6.22.3 "velopack==$VPK_VERSION"
+          dotnet tool install --global vpk --version "$VPK_VERSION"
+          if ! command -v mksquashfs; then
+            cd "$RUNNER_TEMP"
+            mkdir -p lists/partial
+            apt-get -o Dir::State::lists="$PWD/lists" update
+            apt-get -o Dir::State::lists="$PWD/lists" download squashfs-tools
+            dpkg-deb -x squashfs-tools*.deb squashfs
+            echo "$RUNNER_TEMP/squashfs/usr/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Download and verify the Linux FFmpeg shared build
+        run: |
+          curl -fsSL --retry 3 -o ffmpeg.tar.xz https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-shared-9.1.tar.xz
+          echo '85073619134aceab23f39b27e60fc7fed27a59e15b40ad12555b172bf4b595a5  ffmpeg.tar.xz' | sha256sum --check
+          mkdir -p build/ffmpeg
+          tar xf ffmpeg.tar.xz --strip-components=1 -C build/ffmpeg
+          echo "$PWD/build/ffmpeg/bin" >> "$GITHUB_PATH"
+      - name: Test startup, media, updates and safe shutdown
+        run: |
+          python -m pytest -q tests/test_appimage.py tests/test_updates.py tests/test_home_workflow.py \
+            tests/test_snapshot_close.py tests/test_video_preview.py tests/test_media_metadata.py
+      - name: Download the previous Linux package for delta generation
+        if: inputs.publish || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          names=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft == false and .prerelease == false) | .assets[].name')
+          if grep -Fxq 'releases.linux.json' <<< "$names"; then
+            vpk download github --skip-updates --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --channel linux --outputDir dist/Linux
+          fi
+      - name: Package and verify the AppImage and local update feed
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          version=$(python -c 'from jvvv import __version__; print(__version__)')
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            version=$(python -c 'import os; print(os.environ["REQUESTED_VERSION"].strip())')
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          python scripts/build-linux.py build/ffmpeg --version "$version"
+          python scripts/check-linux-release.py dist/Linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Archive-Studio-linux
+          path: dist/Linux/
+          compression-level: 0
+          if-no-files-found: error
+
   publish:
-    if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.publish) ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
-    needs: build-windows
-    runs-on: windows-latest
+    needs: [build-windows, build-linux]
+    if: inputs.publish || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '8.0.x'
       - uses: actions/download-artifact@v4
         with:
-          name: Archive-Studio-windows
-          path: Releases
-      - name: Publish stable GitHub release
+          pattern: Archive-Studio-*
+      - name: Publish one release with both downloads
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v${{ needs.build-windows.outputs.version }}
+          TAG: v${{ needs.build-windows.outputs.version }}
         run: |
-          dotnet tool install --global vpk --version $env:VPK_VERSION
-          if ($LASTEXITCODE -ne 0) { throw 'Velopack installation failed.' }
-          vpk upload github --repoUrl "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" --token $env:GH_TOKEN --tag $env:RELEASE_TAG --targetCommitish $env:GITHUB_SHA --publish --skip-updates
+          dotnet tool install --global vpk --version "$VPK_VERSION"
+          args=(--repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --token "$GH_TOKEN" --tag "$TAG" --targetCommitish "$GITHUB_SHA" --skip-updates)
+          vpk upload github "${args[@]}" --channel win --outputDir Archive-Studio-windows
+          vpk upload github "${args[@]}" --channel linux --outputDir Archive-Studio-linux --merge --publish

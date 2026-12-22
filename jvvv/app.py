@@ -9893,7 +9893,7 @@ class MainWindow(QMainWindow):
         return "Unknown" if value is None else f"{int(value):,}"
 
 
-def main() -> int:
+def main(*, appimage_updater=None) -> int:
     if len(sys.argv) == 3 and sys.argv[1] == CATALOGUE_PROBE_ARGUMENT:
         return probe_catalogue_location(sys.argv[2])
     app = QApplication(sys.argv)
@@ -9905,5 +9905,7 @@ def main() -> int:
         from .updates import installed_updater
 
         window.updates = installed_updater(window)
+    elif appimage_updater is not None:
+        window.updates = appimage_updater(window)
     window.show()
     return app.exec()

@@ -78,6 +78,52 @@ Archive Studio first. Choose **Update and Restart** to install, or **Later**
 to keep working. Cancelling the usual catalogue or snapshot close prompt
 also cancels the restart. A normal exit leaves the current version installed.
 
+## Linux installation and updates
+
+For Linux x86-64, download `Joedotmt.ArchiveStudio.AppImage` from the
+[latest stable release](https://github.com/Joedotmt/Archive-Studio/releases/latest).
+Save it in a writable folder such as `~/Applications`, make it executable,
+and launch it.
+
+```sh
+chmod +x ~/Applications/Joedotmt.ArchiveStudio.AppImage
+~/Applications/Joedotmt.ArchiveStudio.AppImage
+```
+
+The AppImage includes FFmpeg and FFprobe. It checks for Linux updates at startup
+and every 24 hours. **Window → Check for Updates** runs the check manually.
+**Update and Restart** replaces the AppImage after you finish active jobs and
+confirm closing your catalogue. Keep the AppImage in its writable folder.
+When running from source, update the checkout yourself.
+
+## Desktop releases
+
+GitHub Actions builds the Windows installer and Linux AppImage together on
+pushes to `main` or `master`. These builds are for testing and stay unpublished.
+
+To release an update, open **Actions → Desktop release → Run workflow**.
+Enter a higher version such as `1.1.0` and enable **Publish**. You can also
+push a tag such as `v1.1.0`. After both builds pass, GitHub publishes one
+release. Velopack checks that release for the right update on each system.
+
+### Build the AppImage locally
+
+For a local build use Python 3.12 in a virtual environment, the .NET 8 SDK,
+`mksquashfs` from squashfs-tools, and the extracted `linux64-gpl-shared`
+[FFmpeg n9.1 build](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45)
+at revision `b19b76de55`. The directory passed below contains `bin`, `lib` and
+`LICENSE.txt`. Make sure the .NET tools directory is on your PATH.
+
+```sh
+python -m pip install -r requirements.txt pyinstaller==6.22.3 velopack==1.2.161
+dotnet tool install --global vpk --version 1.2.161
+python scripts/build-linux.py /path/to/ffmpeg --version 1.1.0
+python scripts/check-linux-release.py dist/Linux
+```
+
+The check runs the packaged app offscreen and stages an update locally.
+These commands leave the Windows installer and its update feed unchanged.
+
 ## Running from source
 
 ```bash
@@ -124,7 +170,7 @@ file list. The **Backups** button shows the details for the selection.
 
 The top bar has three menus: **File** for catalogue and volume actions, **View**
 for zoom, and **Window** for settings, managers, information, and Help. On the start screen,
-Window contains **App Settings**, **Help** and, in installed Windows copies,
+Window contains **App Settings**, **Help** and, in Windows installations and writable AppImages,
 the update command. With a catalogue open, it also
 offers **Catalogue Settings**, **Queue Manager**, **Snapshot Manager**, **Backups**,
 **Preview Manager**, and **Catalogue Information**. File keeps catalogue
